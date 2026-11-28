@@ -24,6 +24,26 @@ if os.environ.get("MEM_TRACEMALLOC", "0").strip().lower() in ("1", "true", "yes"
 from pathlib import Path
 
 # =============================================================================
+# EDGAR_DOWNLOADS=0 (a laptop's .env): keep SEC/EDGAR filings off this disk.
+# The background jobs that bulk-download filings stay off (gated below and in
+# cache_manager), edgartools keeps no HTTP cache (it stores every /Archives
+# document forever — 13 GB in ~/.edgar once), and its remaining folders go to
+# the OS temp dir. Default "1", so STG/prod behave exactly as before.
+# =============================================================================
+from dotenv import load_dotenv
+load_dotenv()
+EDGAR_DOWNLOADS = os.getenv("EDGAR_DOWNLOADS", "1").strip() != "0"
+if not EDGAR_DOWNLOADS and os.environ.get("APP_EDGAR_CACHE_OFF") != "1":
+    import tempfile
+    _edgar_tmp = os.path.join(tempfile.gettempdir(), "bip-edgar")
+    os.environ.setdefault("EDGAR_LOCAL_DATA_DIR", _edgar_tmp)
+    os.environ.setdefault("EDGAR_CACHE_DIR", _edgar_tmp)
+    import edgar.httpclient as edgar_http
+    edgar_http.HTTP_MGR = edgar_http.get_http_mgr(
+        cache_enabled=False, request_per_sec_limit=edgar_http.get_edgar_rate_limit_per_sec())
+    os.environ["APP_EDGAR_CACHE_OFF"] = "1"
+
+# =============================================================================
 # CRITICAL: Disable Python bytecode cache — set BOTH the runtime flag AND
 # the environment variable so every subprocess/worker inherits it too.
 # =============================================================================
@@ -688,7 +708,7 @@ if os.getenv("WARM_ON_BOOT", "1").strip().lower() in ("1", "true", "yes", "on") 
 # up any new company or newly filed 10-K on its own schedule. A page render
 # never waits for either — readers fall back to the existing DB behaviour until
 # the cache has an answer.
-if _auth_ready_for_bg and os.environ.get("APP_STORE_COUNT_STARTED") != "1":
+if _auth_ready_for_bg and EDGAR_DOWNLOADS and os.environ.get("APP_STORE_COUNT_STARTED") != "1":
     try:
         os.environ["APP_STORE_COUNT_STARTED"] = "1"
 
@@ -715,7 +735,7 @@ if _auth_ready_for_bg and os.environ.get("APP_STORE_COUNT_STARTED") != "1":
 # =============================================================================
 # FILING CACHE PURGE + BACKGROUND SCANNER (authenticated-only)
 # =============================================================================
-_ENABLE_BG_SCANNER = os.getenv("ENABLE_BG_SCANNER", "1").strip() != "0"
+_ENABLE_BG_SCANNER = EDGAR_DOWNLOADS and os.getenv("ENABLE_BG_SCANNER", "1").strip() != "0"
 if _ENABLE_BG_SCANNER and _auth_ready_for_bg and os.environ.get("APP_BG_SCANNER_STARTED") != "1":
     try:
         import threading as _scanner_threading
@@ -832,7 +852,7 @@ if (_auth_ready_for_bg
 # ENABLE_MA_OVERRIDES_AUTO=0.
 # Spec: docs/superpowers/specs/2026-07-15-calendar-ma-acquirer-target-repair-design.md
 # =============================================================================
-if (_auth_ready_for_bg
+if (_auth_ready_for_bg and EDGAR_DOWNLOADS
         and os.getenv("ENABLE_MA_OVERRIDES_AUTO", "1").strip() not in ("0", "", "false", "False")
         and os.environ.get("APP_MA_OVERRIDES_AUTO_STARTED") != "1"):
     try:

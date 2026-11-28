@@ -508,6 +508,8 @@ def _ensure_local_blob_optimized(blob_name: str, use_temp: bool = False) -> Opti
     if _blob_known_missing(blob_name):
         return None
 
+    # EDGAR_DOWNLOADS=0 (laptop): an opened filing is shown, never kept.
+    use_temp = use_temp or os.getenv("EDGAR_DOWNLOADS", "1").strip() == "0"
     if use_temp:
         import tempfile, hashlib
         _safe = hashlib.md5(blob_name.encode()).hexdigest()[:12]

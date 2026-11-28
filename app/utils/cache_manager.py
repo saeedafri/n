@@ -453,7 +453,9 @@ def _warm_people_screening() -> None:
     for category in PEOPLE_EVENT_CATEGORIES:
         get_people_events(category)
     # Then the upkeep loop, on this one thread for the life of the process.
-    _people_upkeep_loop()
+    # It reads proxies and Form 3s from SEC EDGAR, so EDGAR_DOWNLOADS=0 skips it.
+    if os.getenv("EDGAR_DOWNLOADS", "1").strip() != "0":
+        _people_upkeep_loop()
 
 
 # How often the People thread looks for new data. A look that finds nothing
