@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BIP Release Notes — November 2026</title>
+<style>
+@page { size: A4; margin: 2.54cm; }
+body { margin: 0; font-family: Georgia, serif; font-size: 11.5pt; line-height: 1.45; color: #111; text-align: justify; }
+h1, h2, h3, p, ul, li, hr { margin: 0; padding: 0; }
+h1 { font-size: 30pt; letter-spacing: -0.01em; margin-bottom: 2pt; }
+p.date { font-size: 14pt; font-weight: bold; margin-bottom: 22pt; }
+h2 { font-size: 19pt; margin-top: 16pt; }
+h3 { font-size: 13pt; margin-top: 13pt; margin-bottom: 4pt; }
+p { margin-bottom: 6pt; }
+ul { padding-left: 18pt; }
+li { padding-left: 2pt; margin-bottom: 3pt; }
+li::marker { font-size: 9pt; }
+hr { border: 0; border-top: 0.8px solid #bfbfbf; margin-top: 22pt; margin-bottom: 16pt; }
+h1, h2, h3 { break-after: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Release Notes</h1>
+<p class="date">November 2026</p>
+
+<h2>What's New</h2>
+
+<h3>Market Data — Altman Z-Score</h3>
+<p>The Ratios tab has a new <b>Financial Health</b> section with each year's Altman Z-Score, the standard measure of how likely a company is to file for bankruptcy within two years.</p>
+<ul>
+<li>Each score is shown in a <b>traffic-light color</b>: red below 1.8 (high risk), yellow from 1.8 to 2.99 (moderate risk), green at 3.0 and above (low risk). Hover over the label for the explanation.</li>
+<li>It is built from the figures shown elsewhere in Market Data — revenue and EBIT, the balance sheet of the same year end, and the company's <b>market value at its fiscal year end</b>.</li>
+<li>A year is <b>left blank rather than guessed</b> when an input is missing or unreliable — for example, a stock split around the year end.</li>
+<li>Annual periods only, and included in the Ratios Excel. It is not shown for financial services, financial technology and REIT companies, whose balance sheets the model does not fit.</li>
+</ul>
+
+<h3>Market Data — Capitalization on Key Stats</h3>
+<p>Key Stats now ends with a capitalization table and chart.</p>
+<ul>
+<li><b>Market capitalization, total enterprise value (TEV) and total capital</b>, built up line by line — cash, debt, preferred equity, minority interest — with the date each figure comes from.</li>
+<li>Show it <b>Latest</b>, at a <b>calendar year end</b> or at a <b>fiscal year end</b>, and step back and forward a year at a time with the arrow buttons.</li>
+<li>Everything is shown in the Key Stats currency, <b>converted at the exchange rate of the price date</b>. London, Johannesburg and Tel Aviv prices, quoted in pence, cents and agorot, are converted to the main currency first.</li>
+</ul>
+
+<h3>Screening — Business Segments by Category</h3>
+<p>Business segments now follow the business team's segment mapping, so the same line of business reads the same way across companies.</p>
+<ul>
+<li>Four new filters above the segment list — <b>Sales Channel, Revenue Type, Segment and Product</b> — narrow the members, and each offers only choices that still have results.</li>
+<li>Different spellings of one segment <b>merge into one member</b>; items that are not segments, such as corporate and eliminations, are removed; and places reported as business segments move to Geographical Segments.</li>
+<li>The filters are <b>saved with the criterion</b> and applied each time the screen runs, so a segment filed later is screened without saving it again.</li>
+<li>Results and the Excel show <b>each segment's categories</b>, so a filtered screen shows why every segment is in it. A year range shows one column per year.</li>
+</ul>
+
+<h3>Watchlists — Who Created Them</h3>
+<ul>
+<li>The Screening watchlist dropdown now shows <b>who created each watchlist</b>, which also tells apart two watchlists with the same name.</li>
+</ul>
+
+<hr>
+
+<h2>Improvements &amp; Fixes</h2>
+
+<h3>Coresight Business Intelligence Platform</h3>
+<ul>
+<li>The platform is now called the <b>Coresight Business Intelligence Platform</b> on every page header and on the sign-in page. Bookmarks and links are unchanged.</li>
+</ul>
+
+<h3>Screening — Segment Criteria</h3>
+<ul>
+<li>Geographical Segments now <b>filter downward</b>: a pick is that place and everything inside it. United States brings in its states, regions and cities; EMEA its sub-regions, countries and cities. Wider areas above the pick no longer appear — picking Germany shows Germany, not EMEA or Europe.</li>
+<li>Store Locations still keep a company that reports only a region containing the pick, so no store is lost.</li>
+<li>Segment criteria are <b>annual only</b>. The quarter options showed the year's figure under a quarter label and have been removed.</li>
+</ul>
+
+<h3>People Screening — Data Team Review</h3>
+<p>The four People views and their exports carry the fixes from the data team's review.</p>
+<ul>
+<li>A <b>Person ID</b> follows each executive across all four People views, and Management Remuneration adds a <b>Status</b> column.</li>
+<li>Management Changes adds the <b>role and company before</b> each appointment, the role's start and end, years in the role and every role held.</li>
+<li>Every export has a <b>Notes sheet</b> explaining each column, and holds real numbers and dates rather than text.</li>
+<li>Cleaner records: one ticker and one <b>company name</b> per company; executive names without honorifics, footnote marks or stray words; titles such as CHRO and CAO counted as C-suite; and layoff stories that are not reports of the company's own cuts removed.</li>
+<li>New proxy statements and Form 3 filings are picked up <b>automatically</b>, and a quality check runs after every update.</li>
+</ul>
+
+<h3>Earnings Calls — Always the Latest Transcript</h3>
+<ul>
+<li>The company list and transcripts are read <b>straight from the database</b>, so a new or corrected transcript appears within a minute and no company with transcripts can be missing from the list.</li>
+<li>A corrected transcript can no longer download as the <b>old PDF</b>, and PDF transcripts are checked against storage before they are shown, so a half-downloaded file is never displayed.</li>
+<li>If the company list cannot be loaded, the page <b>says so</b> instead of showing an empty list, and the Quarter dropdown resets correctly when the year changes.</li>
+</ul>
+
+</body>
+</html>
