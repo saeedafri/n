@@ -364,16 +364,6 @@ def get_available_period_types(ticker: str, tab: str) -> list:
     if tab == "estimates":
         return ["Annual", "Quarterly"]
 
-    # Segment data: show Quarterly option only if DB has 10-Q segment rows
-    if tab == "segment_data":
-        try:
-            from data.repository import SegmentDataRepository
-            if SegmentDataRepository.has_quarterly_segment_data(ticker):
-                return ["Annual", "Quarterly"]
-        except Exception:
-            pass
-        return ["Annual"]
-
     try:
         if source == 'YFinance':
             # Check YF tables
@@ -2454,7 +2444,15 @@ def render_page():
         _period_type_fell_back = False
     else:
         _t_apt = _time.perf_counter()
-        _available_period_types = get_available_period_types(selected_ticker, selected_tab)
+        if selected_tab == "segment_data":
+            # Read from the stored bundle every run (memory, no DB), never cached: an answer
+            # cached before a company's first build would hide Quarterly for 6 h.
+            from data.repository import SegmentDataRepository
+            _available_period_types = (["Annual", "Quarterly"]
+                                       if SegmentDataRepository.has_quarterly_segment_data(selected_ticker)
+                                       else ["Annual"])
+        else:
+            _available_period_types = get_available_period_types(selected_ticker, selected_tab)
         _apt_ms = (_time.perf_counter() - _t_apt) * 1000
         if _apt_ms > 300:
             # Chief suspect inside the opaque tab_setup span: for segment_data
