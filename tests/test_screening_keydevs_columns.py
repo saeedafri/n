@@ -549,28 +549,25 @@ def test_keydev_criterion_drops_the_in_list_when_all_tickers(monkeypatch):
     assert "ticker IN" in seen["sql"]
 
 
-def test_industry_label_prefers_the_coresight_classification():
-    """coreiq_company_events has no industry column, so the label is a JOIN.
-    Coresight's curated value wins and is marked "(Primary)"."""
+def test_industry_label_is_the_coresight_classification_verbatim():
+    """coreiq_company_events has no industry column, so the label is a JOIN of the
+    curated primary_industry_coresight. It is returned bare — no "(Primary)" suffix —
+    so the grid filter, the Industry criterion dropdown and the DB spell it alike."""
     from data.screening_service import _keydev_industry_label
 
     assert _keydev_industry_label(
         {"industry": "Apparel and Footwear Retail",
          "industry_fallback": "APPAREL RETAIL"}
-    ) == "Apparel and Footwear Retail (Primary)"
+    ) == "Apparel and Footwear Retail"
 
 
-def test_industry_label_falls_back_to_alpha_vantage_untagged():
-    """The AV values are a different (Yahoo/Morningstar) taxonomy and carry stale
-    ticker mappings, so they must never read as a Coresight classification."""
+def test_industry_label_is_never_backfilled_from_alpha_vantage():
+    """Alpha Vantage is a different (Yahoo/Morningstar) taxonomy with stale ticker
+    mappings; an unknown ticker stays blank rather than borrowing it."""
     from data.screening_service import _keydev_industry_label
 
-    assert _keydev_industry_label(
-        {"industry": None, "industry_fallback": "BANKS - REGIONAL"}) == "Banks - Regional"
-    assert _keydev_industry_label(
-        {"industry": None, "industry_fallback": "OIL & GAS E&P"}) == "Oil & Gas E&P"
-    assert "(Primary)" not in _keydev_industry_label(
-        {"industry": None, "industry_fallback": "BIOTECHNOLOGY"})
+    assert _keydev_industry_label({"industry": None, "industry_fallback": "BANKS - REGIONAL"}) == ""
+    assert _keydev_industry_label({"industry": None, "industry_fallback": "OIL & GAS E&P"}) == ""
 
 
 def test_industry_label_is_blank_when_nothing_is_known():
@@ -882,14 +879,10 @@ def test_subtype_filter_domain_covers_every_category_value(monkeypatch):
     from the download."""
     import data.screening_service as svc
 
-    monkeypatch.setattr(svc.db_manager, "execute_query_readonly", lambda *a, **kw: [
-        {"event_category": "M&A Activity", "event_subtype": "Deal News"},
-        {"event_category": "M&A Activity", "event_subtype": "M&A Cancellation"},
-        {"event_category": "M&A Activity", "event_subtype": "Change in Control"},
-        {"event_category": "Legal", "event_subtype": "Litigation"},
-    ])
-    monkeypatch.setattr(svc, "get_keydev_subtypes_by_category",
-                        svc.get_keydev_subtypes_by_category.__wrapped__)
+    monkeypatch.setattr(svc, "get_keydev_subtypes_by_category", lambda: {
+        "M&A Activity": ["Change in Control", "Deal News", "M&A Cancellation"],
+        "Legal": ["Litigation"],
+    })
 
     assert svc.keydev_subtype_domain(["M&A Activity"]) == [
         "Change in Control", "Deal News", "M&A Cancellation"]
@@ -902,14 +895,15 @@ def test_subtype_domain_is_empty_not_partial_when_the_lookup_fails(monkeypatch):
     """A partial domain presented as complete is worse than none — the grid falls
     back to the loaded values, which is the old behaviour, not a wrong one."""
     import data.screening_service as svc
+    import utils.materialize as mat
 
     def boom(*a, **kw):
         raise RuntimeError("read timeout")
 
-    monkeypatch.setattr(svc.db_manager, "execute_query_readonly", boom)
-    monkeypatch.setattr(svc, "get_keydev_subtypes_by_category",
-                        svc.get_keydev_subtypes_by_category.__wrapped__)
-
+    monkeypatch.setattr(mat, "materialized_or_build", boom)
+    lookup = svc.get_keydev_subtypes_by_category.__wrapped__
+    assert lookup() == {}
+    monkeypatch.setattr(svc, "get_keydev_subtypes_by_category", lookup)
     assert svc.keydev_subtype_domain(["M&A Activity"]) == []
 
 

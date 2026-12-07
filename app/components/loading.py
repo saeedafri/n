@@ -563,20 +563,31 @@ _STICKY_REMOVER_JS = """
       // stays the sole owner of the node and unmounts it normally.
       setTimeout(function(){ if(ov){ ov.style.visibility='hidden'; ov.style.pointerEvents='none'; } }, 320);
     }
-    // Is the Streamlit script still running? The status widget ("Stop") exists only
-    // while a run is in flight, so its ABSENCE means the server is done and no
-    // further content is coming.
+    // Is the Streamlit script still running? Read stApp's data-test-script-state,
+    // which Streamlit sets on every run. It used to look for the status widget
+    // ("Stop"), but STG starts with --ui.hideTopBar=True, so that element NEVER
+    // exists: the check was always false, the idle exit below never fired, and any
+    // view without a calendar/grid iframe (Calendar Yearly/List, Filters, chip
+    // removal) kept the overlay up until the 10-minute cap.
     function scriptRunning(){
+      var app = doc.querySelector('[data-testid="stApp"]');
+      if(app && app.getAttribute('data-test-script-state') === 'running') return true;
       return !!doc.querySelector('[data-testid="stStatusWidget"]');
     }
-    var sawRunning = false, idlePolls = 0;
+    // This remover is itself delivered by a run, so "not running" after it loads
+    // means that run is over. Two consecutive idle polls (~300ms) separate a finished
+    // run from the gap between chained reruns; a long run (a 5-minute export) stays
+    // "running" the whole time, so the overlay stays until it really ends.
+    // A grid/calendar iframe that exists but has not painted yet gets up to 5s more
+    // after the run, so the overlay never lifts onto a blank grid.
+    var idlePolls = 0, idleSince = 0;
     var iv = setInterval(function(){
       if(ready()){ hide(); return; }
-      if(scriptRunning()){ sawRunning = true; idlePolls = 0; return; }
-      // Not running. Only trust that once we've actually seen a run start, and only
-      // after a few consecutive idle polls, so a momentary gap between reruns does
-      // not tear the overlay down mid-work.
-      if(sawRunning && ++idlePolls >= 6) hide();   // ~900ms idle and still nothing painted
+      if(scriptRunning()){ idlePolls = 0; idleSince = 0; return; }
+      if(!idleSince) idleSince = Date.now();
+      var painting = main.querySelector('iframe[title*="agGrid"],iframe[title*="aggrid"],iframe[title*="calendar"]');
+      if(painting && Date.now() - idleSince < 5000) return;
+      if(++idlePolls >= 2) hide();
     }, 150);
     // Absolute last-resort cap so a user can never be permanently trapped behind the
     // overlay. This used to be 20s, which was the real bug behind "the spinner

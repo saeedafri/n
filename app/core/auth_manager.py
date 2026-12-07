@@ -5,7 +5,9 @@ Authentication Manager - Session Token Pattern
 - DB used for audit, not validation
 
 Cookie design (STG/prod):
-  auth_session = slim JSON (session_id, user_email, user_display_name, login_at)
+  auth_session = HMAC-signed slim payload (session_id, user_email, user_display_name,
+                 login_at, exp) — see core/session_token.py. Unsigned or tampered
+                 values are rejected, so the cookie cannot be forged.
                  NO id_token — keeps cookie well under 4 KB browser limit.
   id_token is stored in a temp-file cache (keyed by session_id) for OIDC logout
   and also kept in st.session_state.auth_data for same-session logout.
@@ -27,6 +29,7 @@ from dotenv import load_dotenv
 from streamlit_cookies_controller import CookieController
 
 from core.database import db_manager
+from core.session_token import sign_session, verify_session
 
 # Import error logger only
 try:
@@ -198,12 +201,65 @@ def _load_id_token(session_id: str) -> str:
 # JS cookie deletion races with browser navigation and is unreliable.
 # This blacklist is the authoritative logout signal: even if the browser still
 # sends the stale auth_session cookie after logout, _get_cookie() rejects it.
-# Stored in /tmp so all workers on the same machine share it (single-instance
-# Azure App Service STG). Same TTL as the cookie (7 days).
+# Stored in the persistent cache dir (/home/mdp-cache on Azure), NOT /tmp: /tmp is
+# wiped on every restart/deploy, which silently re-validated every logged-out cookie
+# for the rest of its 7-day life. Same TTL as the cookie (7 days).
+
+def _revoked_sessions_dir() -> str:
+    try:
+        from utils.materialize import _cache_dir
+        base = _cache_dir()
+        if base:
+            path = os.path.join(base, "auth-revoked")
+            os.makedirs(path, exist_ok=True)
+            return path
+    except Exception as e:
+        log_structured_error(e, page="auth_manager", component="_revoked_sessions_dir",
+                             operation="resolve_persistent_dir")
+    return tempfile.gettempdir()
+
 
 def _invalidated_path(session_id: str) -> str:
     h = hashlib.sha256(session_id.encode()).hexdigest()[:20]
-    return os.path.join(tempfile.gettempdir(), f"_oidc_invalid_{h}.json")
+    return os.path.join(_revoked_sessions_dir(), f"_oidc_invalid_{h}.json")
+
+
+def _verified_cookie_payload(raw: Any) -> Optional[Dict[str, Any]]:
+    """The signed auth_session payload, or None for anything unsigned/tampered/expired.
+
+    Browsers URL-encode cookie values and some proxies wrap them in quotes; both are
+    undone before the signature check. A dict (CookieController's own JSON parse of
+    an old unsigned cookie) is rejected: only a signed string can carry identity.
+    """
+    if not isinstance(raw, str):
+        return None
+    value = urllib.parse.unquote(raw).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        value = value[1:-1].strip()
+    return verify_session(value)
+
+
+def _auth_off_switches() -> tuple:
+    """(log_only, bypass): the two env switches that make require_auth let everyone in.
+
+    Honoured ONLY when APP_ENV=LOCAL. They used to work anywhere, so one stray
+    AUTH_REQUIRE_AUTH_BYPASS=1 (MIP-test's .env has it, and load_dotenv() re-reads
+    .env even after the variable is unset) silently disabled sign-in on every page.
+    """
+    if os.getenv("APP_ENV", "").strip().upper() != "LOCAL":
+        return False, False
+    return (os.getenv("AUTH_REQUIRE_AUTH_LOG_ONLY", "0").strip() == "1",
+            os.getenv("AUTH_REQUIRE_AUTH_BYPASS", "0").strip() == "1")
+
+
+def read_session_cookie(raw: Any) -> Optional[Dict[str, Any]]:
+    """Identity from a raw auth_session cookie: signed, unexpired and not logged out.
+
+    The only way any page may turn a cookie into a signed-in user."""
+    payload = _verified_cookie_payload(raw)
+    if payload is None or _is_session_invalidated(payload["session_id"]):
+        return None
+    return payload
 
 
 def invalidate_session(session_id: str, user_email: str = "") -> None:
@@ -371,7 +427,13 @@ def render_auth_cookie_handoff_redirect(
         "user_display_name": auth_data.get("user_display_name", ""),
         "login_at": auth_data.get("login_at", ""),
     }
-    cookie_value_json = json.dumps(slim_payload, separators=(",", ":"))
+    try:
+        cookie_value_json = sign_session(slim_payload, COOKIE_MAX_AGE_DAYS * 86400)
+    except RuntimeError as exc:
+        log_structured_error(exc, page="auth_manager", component="render_auth_cookie_handoff_redirect",
+                             operation="sign_session_cookie")
+        st.error("Sign-in is not configured on this server. Please contact an administrator.")
+        return
     cookie_bytes = len(cookie_value_json.encode("utf-8"))
     flow_id = get_or_create_auth_flow_id()
     target = target_path if target_path.startswith("/") else f"/{target_path}"
@@ -821,8 +883,7 @@ class AuthManager:
         start = time_module.perf_counter()
         outcome = "unknown"
         try:
-            log_only = os.getenv("AUTH_REQUIRE_AUTH_LOG_ONLY", "0").strip() == "1"
-            bypass = os.getenv("AUTH_REQUIRE_AUTH_BYPASS", "0").strip() == "1"
+            log_only, bypass = _auth_off_switches()
             non_blocking = log_only or bypass
             if non_blocking:
                 try:
@@ -995,7 +1056,7 @@ class AuthManager:
             return None
         except Exception as e:
             log_structured_error(e, page="auth_manager", component="require_auth", operation="auth_check")
-            if os.getenv("AUTH_REQUIRE_AUTH_LOG_ONLY", "0").strip() == "1" or os.getenv("AUTH_REQUIRE_AUTH_BYPASS", "0").strip() == "1":
+            if any(_auth_off_switches()):
                 outcome = "exception_allow_non_blocking"
                 return None
             # On error, redirect to login as safest fallback
@@ -1030,21 +1091,15 @@ class AuthManager:
             raw = st.context.cookies.get(COOKIE_NAME)
             if raw:
                 raw_bytes = len(raw.encode("utf-8"))
-                # Browser URL-encodes JSON cookie values (%7B → {, %22 → ", etc.)
-                decoded = urllib.parse.unquote(raw) if isinstance(raw, str) else raw
-                # Defensive parse: sometimes the cookie exists but is empty/garbled.
-                if isinstance(decoded, str):
-                    s = decoded.strip()
-                    if not s:
-                        raise ValueError("empty_cookie_value")
-                    # Trim wrapping quotes if a proxy/component double-quoted the value
-                    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
-                        s = s[1:-1].strip()
-                    if not s:
-                        raise ValueError("empty_cookie_value_after_trim")
-                    parsed = json.loads(s)
-                else:
-                    parsed = decoded
+                parsed = _verified_cookie_payload(raw)
+                if parsed is None:
+                    log_timing(
+                        "AUTH_GET_COOKIE",
+                        (time_module.perf_counter() - start) * 1000,
+                        f"{_auth_request_meta()} source=st.context.cookies REJECTED — unsigned, tampered or expired",
+                        level="WARNING",
+                    )
+                    return None
                 if isinstance(parsed, dict):
                     _sid = parsed.get("session_id", "")
                     if _sid and _is_session_invalidated(_sid):
@@ -1122,13 +1177,7 @@ class AuthManager:
                         level="WARNING",
                     )
                 return None
-            if isinstance(cookie_value, str):
-                s = cookie_value.strip()
-                if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
-                    s = s[1:-1].strip()
-                parsed = json.loads(s) if s else {}
-            else:
-                parsed = cookie_value
+            parsed = _verified_cookie_payload(cookie_value)
             if isinstance(parsed, dict):
                 _sid = parsed.get("session_id", "")
                 if _sid and _is_session_invalidated(_sid):

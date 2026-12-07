@@ -115,3 +115,14 @@ def test_earnings_page_clears_its_run_bound_loader_on_every_exit(monkeypatch, si
         st.session_state.ec_cross_sig = ("inventory", "ALL", "ALL", "ALL", None)
         buttons[0][1]["on_click"]()
         assert "ec_cross_sig" not in st.session_state
+
+
+def test_sticky_loader_reads_the_script_state_not_the_status_widget():
+    """STG runs with --ui.hideTopBar=True, so stStatusWidget never exists. The remover
+    must read stApp's data-test-script-state, or views without a grid/calendar iframe
+    (Calendar Yearly/List) keep the overlay up until the 10-minute cap."""
+    js = loading._STICKY_REMOVER_JS
+    running_check = js[js.index("function scriptRunning()"):js.index("}", js.index("data-test-script-state"))]
+    assert "data-test-script-state" in running_check
+    assert "sawRunning" not in js
+    assert re.search(r"\+\+idlePolls\s*>=\s*2\)\s*hide\(\)", js)

@@ -1372,6 +1372,15 @@ def render_page():
             st.session_state.news_search = search_term
         search_term = st.session_state.get('news_search', '')
 
+    # Stored dates must sit inside today's bounds before the pickers render:
+    # st.date_input raises if `value` is outside min/max ("An unexpected error
+    # occurred" for the whole page). A first run interrupted before the real
+    # range is set keeps the date.today() placeholder, which is past the newest
+    # article whenever news ingestion lags the calendar; the bounds also move as
+    # news loads.
+    for _date_key in ("date_from", "date_to"):
+        st.session_state[_date_key] = min(max(st.session_state[_date_key], news_min_date), news_max_date)
+
     with col_from:
         date_from = st.date_input(
             "From",

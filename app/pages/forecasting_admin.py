@@ -156,7 +156,8 @@ def main() -> None:
     inject_red_spinner_css()
 
     # require_auth(redirect_to="login", page="forecasting_admin")
-    user_email = get_current_user() or "mohdsaeedafri@coresight.com"
+    # No signed-in user must never become an admin (it used to fall back to one).
+    user_email = get_current_user() or ""
     _t = _tick("get_current_user", _t)
 
     with st.spinner("Loading…"):

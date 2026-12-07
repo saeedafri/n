@@ -210,17 +210,24 @@ def _write_snapshot():
         return
     started = time.perf_counter()
     local_tmp, snap_tmp = work + ".snap", snap + ".tmp"
-    src, dst = sqlite3.connect(work), sqlite3.connect(local_tmp)
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
     import gzip
-    with open(local_tmp, "rb") as fin, gzip.open(snap_tmp, "wb", compresslevel=1) as fout:
-        shutil.copyfileobj(fin, fout, 16 * 1024 * 1024)
-    os.replace(snap_tmp, snap)
-    os.remove(local_tmp)
+    try:
+        src, dst = sqlite3.connect(work), sqlite3.connect(local_tmp)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        with open(local_tmp, "rb") as fin, gzip.open(snap_tmp, "wb", compresslevel=1) as fout:
+            shutil.copyfileobj(fin, fout, 16 * 1024 * 1024)
+        os.replace(snap_tmp, snap)
+    finally:
+        # A failed write (full disk) must not leave a working-file-sized temp behind.
+        for leftover in (local_tmp, snap_tmp):
+            try:
+                os.remove(leftover)
+            except FileNotFoundError:
+                pass
     slog_warning(f"[NEWS_MIRROR] snapshot written in {time.perf_counter() - started:.0f}s")
 
 
@@ -299,6 +306,73 @@ def _word_index(c):
     if _get_state(c, "tx:words") != "1":
         c.execute("INSERT INTO tx_words(tx_words) VALUES ('rebuild')")
         _set_state(c, "tx:words", "1")
+
+
+# tx_tri rowid = (year*10 + q) * TRI_SK + id, so ORDER BY rowid DESC is the search's
+# newest-first order (year DESC, q DESC, id DESC) and a page stops early.
+TRI_SK = 10_000_000
+_TRI_SK = "((COALESCE({0}.year, 0) * 10 + COALESCE({0}.q, 0)) * 10000000 + {0}.id)"
+# FTS5's trigram case folding leaves 'İ' (U+0130) alone, while lower() — Python's and
+# MySQL's — turns it into 'i' + U+0307; index that spelling so "abi" finds "ABİLITY".
+_TRI_TEXT = "replace({0}.transcript_text, char(304), 'i' || char(775))"
+_TRI_TRIED = set()
+TRIGRAM = os.getenv("TRANSCRIPT_TRIGRAM", "1").strip() != "0"     # 0: no build, searches use the old chain
+
+
+def _trigram_index(c):
+    """tx_tri: trigrams of every searchable transcript (has_transcript = 1), kept in step
+    by triggers like tx_words — a new or re-fetched transcript is searchable the moment
+    its row lands. Backs transcript_search(). ~165 MB for 30k transcripts; the one-time
+    build (~70 s) runs here in the sync thread, once the copy is complete and no other
+    thread is writing (_BLOCK_LOCK holds off the sweep)."""
+    if (not TRIGRAM or _get_state(c, "tx:tri") == "1" or _get_state(c, "tx:complete") != "1"
+            or copying() or "tx" in _TRI_TRIED):
+        return
+    _TRI_TRIED.add("tx")       # one attempt per process: a SQLite without trigram fails every time
+    if int(_get_state(c, "tx:max_id", 0) or 0) >= TRI_SK:
+        slog_warning("[NEWS_MIRROR][tx] ids reached 10M: trigram rowids would collide, index not built")
+        return
+    src = TABLES["tx"]["source"]
+    sk_new, sk_old = _TRI_SK.format("new"), _TRI_SK.format("old")
+    text_new, text_old = _TRI_TEXT.format("new"), _TRI_TEXT.format("old")
+    # tx:rev moves in the writing transaction: readers drop word-index caches built
+    # before it (_word_caches), so a new transcript is never hidden by them.
+    rev = "INSERT INTO mirror_state(k, v) VALUES ('tx:rev', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1;"
+    started = time.perf_counter()
+    with _BLOCK_LOCK:
+        try:
+            # A build cut short by a restart leaves the table and triggers without the flag.
+            for name in ("tx_tri_ai", "tx_tri_ad", "tx_tri_au"):
+                c.execute(f"DROP TRIGGER IF EXISTS {name}")
+            c.execute("DROP TABLE IF EXISTS tx_tri")
+            c.execute("DROP VIEW IF EXISTS tx_tri_src")
+            c.execute(f"CREATE VIEW tx_tri_src AS SELECT {_TRI_SK.format(src)} AS sk, "
+                      f"{_TRI_TEXT.format(src)} AS transcript_text FROM {src} WHERE has_transcript = 1")
+            c.execute("""CREATE VIRTUAL TABLE tx_tri USING fts5(transcript_text, content='tx_tri_src',
+                         content_rowid='sk', tokenize='trigram', detail=none)""")
+            c.execute(f"""CREATE TRIGGER tx_tri_ai AFTER INSERT ON {src} WHEN new.has_transcript = 1 BEGIN
+                          INSERT INTO tx_tri(rowid, transcript_text) VALUES ({sk_new}, {text_new}); {rev} END""")
+            c.execute(f"""CREATE TRIGGER tx_tri_ad AFTER DELETE ON {src} WHEN old.has_transcript = 1 BEGIN
+                          INSERT INTO tx_tri(tx_tri, rowid, transcript_text) VALUES ('delete', {sk_old}, {text_old}); {rev} END""")
+            # One trigger, delete before insert: the other order would drop the trigrams
+            # the old and new text share.
+            c.execute(f"""CREATE TRIGGER tx_tri_au AFTER UPDATE ON {src} BEGIN
+                          INSERT INTO tx_tri(tx_tri, rowid, transcript_text)
+                              SELECT 'delete', {sk_old}, {text_old} WHERE old.has_transcript = 1;
+                          INSERT INTO tx_tri(rowid, transcript_text)
+                              SELECT {sk_new}, {text_new} WHERE new.has_transcript = 1;
+                          {rev} END""")
+            c.execute("INSERT INTO tx_tri(tx_tri) VALUES ('rebuild')")
+            c.execute("INSERT INTO tx_tri(tx_tri) VALUES ('optimize')")
+            _set_state(c, "tx:tri", "1")
+            _set_state(c, "tx:tri_at", time.time())     # the next snapshot carries it across deploys
+            c.commit()
+        except Exception as exc:
+            c.rollback()
+            slog_warning(f"[NEWS_MIRROR][tx] trigram index not built, search keeps the word index: "
+                         f"{type(exc).__name__}: {str(exc)[:160]}")
+            return
+    slog_warning(f"[NEWS_MIRROR][tx] trigram index built in {time.perf_counter() - started:.0f}s")
 
 
 def _get_state(c, k, default=None):
@@ -796,6 +870,10 @@ def _sync_pass(changed_tables, reconcile):
             last = float(_get_state(c, f"{key}:reconciled_at", 0) or 0)
             if reconcile or time.time() - last >= RECONCILE_EVERY_S:
                 _start_sweep(key)
+        _trigram_index(c)
+        if ready("tx") and _get_state(c, "tx:words") == "1":
+            _word_caches(c)
+            _vocab(c)       # off the request path: transcript_search narrows rare-word pages with it
         _maybe_snapshot(c)
         _warm_title_indexes(c)
     except Exception as exc:
@@ -832,7 +910,8 @@ def _maybe_snapshot(c):
     # During the first copy: a checkpoint every CHECKPOINT_S, so a redeploy resumes
     # from it instead of starting the copy again.
     every = CHECKPOINT_S if in_progress else SNAPSHOT_EVERY_S
-    if os.path.exists(snap) and time.time() - os.path.getmtime(snap) < every:
+    if (os.path.exists(snap) and time.time() - os.path.getmtime(snap) < every
+            and os.path.getmtime(snap) > float(_get_state(c, "tx:tri_at", 0) or 0)):
         return
     if in_progress and not os.path.exists(snap) and time.time() - _BOOT < CHECKPOINT_S:
         return
@@ -1045,6 +1124,9 @@ def _fold_char(ch):
     return f
 
 
+_ASCII_RUNS = re.compile(r"[\x00-\x7f]+")
+
+
 def locate_ci(needle, text):
     """MySQL LOCATE(needle, text) under utf8mb4_0900_ai_ci (1-based, 0 = absent), or
     None when it can't be reproduced exactly here (caller asks MySQL)."""
@@ -1053,14 +1135,20 @@ def locate_ci(needle, text):
     n = needle.lower()
     if text.isascii():
         return text.lower().find(n) + 1
+    # Fold only the few distinct non-ASCII characters, with replace(): set(text) plus
+    # translate() over a 42 KB transcript cost ~1.3 ms — most of a 10,000-row export.
     table = {}
-    for ch in set(text):
-        if ord(ch) > 127:
-            f = _fold_char(ch)
-            if f is None:
-                return None
-            table[ord(ch)] = f
-    return text.translate(table).lower().find(n) + 1
+    for ch in set(_ASCII_RUNS.sub("", text)):
+        f = _fold_char(ch)
+        if f is None:
+            return None
+        if f != ch:
+            table[ch] = f
+    if any(table.get(f, f) != f for f in table.values()):     # a fold that would chain
+        return text.translate({ord(k): v for k, v in table.items()}).lower().find(n) + 1
+    for ch, f in table.items():
+        text = text.replace(ch, f)
+    return text.lower().find(n) + 1
 
 
 def transcript_windows(ids, needle, before, width):
@@ -1084,6 +1172,28 @@ def transcript_windows(ids, needle, before, width):
     return out
 
 
+def _word_caches(c):
+    """Drop the word-index caches when transcripts changed since they were built:
+    tx:rev moves inside the transaction that changes a row (tx_tri triggers), while
+    _changed() only runs at the end of a sync pass."""
+    rev = _get_state(c, "tx:rev")
+    if _VOCAB.get("rev") != rev:
+        _VOCAB["terms"] = None
+        _LIKE_IDS.clear()
+        _VOCAB["rev"] = rev
+
+
+def _vocab(c):
+    terms = _VOCAB["terms"]
+    if terms is None:
+        started = time.perf_counter()
+        terms = _VOCAB["terms"] = [r[0] for r in c.execute("SELECT term FROM tx_vocab")]
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        log_timing("TRANSCRIPT_LOCAL_VOCAB_LOAD", elapsed_ms, f"terms={len(terms)}",
+                   level="WARNING" if elapsed_ms > 500 else "INFO")
+    return terms
+
+
 def transcript_like_ids(keyword):
     """ids of transcripts (has_transcript = 1) whose text matches LIKE '%keyword%' — the
     rows MySQL's LIKE returns (verified identical on 13 keywords) — from the word index,
@@ -1092,8 +1202,14 @@ def transcript_like_ids(keyword):
     None → not answerable here (copy not ready, or the keyword has other characters):
     the caller runs its MySQL query."""
     kw = normalize((keyword or "").strip())
-    if not kw or not kw.isalnum() or not ready("tx"):
+    if not kw or not ready("tx"):
         return None
+    try:
+        _word_caches(_conn())
+    except Exception:
+        pass
+    if not kw.isalnum():
+        return _phrase_like_ids((keyword or "").strip(), kw)
     cached = _LIKE_IDS.get(kw)
     if cached is not None:
         return cached
@@ -1103,13 +1219,7 @@ def transcript_like_ids(keyword):
         c = _conn()
         if _get_state(c, "tx:words") != "1":
             return None
-        terms = _VOCAB["terms"]
-        if terms is None:
-            started = time.perf_counter()
-            terms = _VOCAB["terms"] = [r[0] for r in c.execute("SELECT term FROM tx_vocab")]
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            log_timing("TRANSCRIPT_LOCAL_VOCAB_LOAD", elapsed_ms, f"terms={len(terms)}",
-                       level="WARNING" if elapsed_ms > 500 else "INFO")
+        terms = _vocab(c)
         started = time.perf_counter()
         hits = [t for t in terms if kw in t]
         if not hits:
@@ -1129,6 +1239,243 @@ def transcript_like_ids(keyword):
     except Exception as exc:
         slog_warning(f"[NEWS_MIRROR][tx] word index lookup failed, using MySQL: {type(exc).__name__}: {str(exc)[:120]}")
         return None
+
+
+def _phrase_like_ids(raw, kw):
+    """LIKE '%keyword%' for a keyword with spaces or punctuation ("supply chain",
+    "GLP-1", "e-commerce"), still exact and still local.
+
+    Every letters-and-digits token of the keyword must occur inside some word of a
+    matching transcript, so the word index narrows the candidates to the transcripts
+    holding all tokens; the literal keyword is then confirmed against the copy's own
+    text as a lowercase substring — byte-for-byte the rule these keywords always got
+    from MySQL (data/transcript_infix.literal_match_sql: LOWER(keyword) in LOWER(text),
+    no accent folding), so results do not change, only where they are computed. They
+    used to go to MySQL batches that read every transcript's text and ran out of their
+    20 s budget across all companies, so the export failed.
+    None → not answerable exactly here (non-ASCII, no tokens, copy not ready)."""
+    if not raw.isascii():
+        return None
+    cached = _LIKE_IDS.get(kw)
+    if cached is not None:
+        return cached
+    tokens = sorted(set(re.findall(r"[a-z0-9]+", kw)), key=len, reverse=True)
+    if not tokens:
+        return None
+    # Narrow on the 3+ character tokens only: "1" in "GLP-1" matches thousands of
+    # vocabulary terms (every number with a 1). The literal check below keeps it exact.
+    tokens = [tok for tok in tokens if len(tok) >= 3] or tokens
+    started = time.perf_counter()
+    candidates = None
+    for token in tokens:
+        part = transcript_like_ids(token)
+        if part is None:
+            return None
+        candidates = set(part) if candidates is None else candidates & set(part)
+        if not candidates:
+            _LIKE_IDS[kw] = []
+            return []
+    ordered = sorted(candidates)
+    needle = raw.lower()
+    src = TABLES["tx"]["source"]
+    ids = []
+    try:
+        c = _conn()
+        for n in range(0, len(ordered), 500):
+            batch = ordered[n:n + 500]
+            for rid, text in c.execute(
+                    f"SELECT id, transcript_text FROM {src} WHERE id IN ({', '.join('?' * len(batch))})", batch):
+                if needle in (text or "").lower():
+                    ids.append(rid)
+    except Exception as exc:
+        slog_warning(f"[NEWS_MIRROR][tx] phrase lookup failed, using MySQL: {type(exc).__name__}: {str(exc)[:120]}")
+        return None
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    log_timing("TRANSCRIPT_LOCAL_PHRASE_IDS", elapsed_ms,
+               f"keyword={raw[:80]!r} candidates={len(ordered)} rows={len(ids)}",
+               level="WARNING" if elapsed_ms > 500 else "INFO")
+    if len(_LIKE_IDS) >= 512:
+        _LIKE_IDS.clear()
+    _LIKE_IDS[kw] = ids
+    return ids
+
+
+SHORT_SCAN_BUDGET_S = float(os.getenv("TRANSCRIPT_SHORT_SCAN_BUDGET_S", "8"))
+
+
+def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0, after=None, text=True,
+                      window=None):
+    """Transcripts whose text holds `keyword` as a lowercase literal substring — the
+    MySQL path's rule (data/transcript_infix.literal_match_sql; `keyword.lower() in
+    text.lower()`) — newest first (year, q, id DESC): rows of id, ticker, year,
+    quarter, q (+ transcript_text when `text`). `limit=None` → every match.
+    `window=(before, width)`: transcript_text is instead the export window that
+    transcript_windows() would cut, read in the same pass (None where the copy cannot
+    reproduce MySQL's LOCATE exactly — the caller asks MySQL for those).
+
+    3+ characters: the trigram index gives the candidates (a superset — every trigram
+    of the keyword occurs in the text) in newest-first order, and each candidate's
+    text is checked, so a first page reads ~a page of transcripts. Shorter keywords
+    have no trigram: the same check over transcripts in newest-first order, within
+    SHORT_SCAN_BUDGET_S (4x for exports). None → not answerable here (copy or index
+    not ready, a non-ASCII keyword — matched under the column's accent-insensitive
+    collation, which this check does not reproduce — or a short scan over budget):
+    use the old chain."""
+    kw = (keyword or "").strip()
+    if not TRIGRAM or not kw or not kw.isascii() or not ready("tx"):
+        return None
+    import json
+    started = time.perf_counter()
+    try:
+        c = _conn()
+        if (_get_state(c, "tx:tri") != "1"
+                or int(_get_state(c, "tx:max_id", 0) or 0) >= TRI_SK):
+            return None
+        src = TABLES["tx"]["source"]
+        sk = _TRI_SK.format(src)
+        needle, params, scope = kw.lower(), [], None
+        if len(needle) >= 3:
+            grams = dict.fromkeys(needle[i:i + 3] for i in range(len(needle) - 2))
+            where = ["tx_tri MATCH ?"]
+            params.append(" AND ".join('"' + g.replace('"', '""') + '"' for g in grams))
+            if year is not None:
+                where.append("rowid BETWEEN ? AND ?")
+                params += [(year * 10 + (q or 0)) * TRI_SK, (year * 10 + (q or 9)) * TRI_SK + TRI_SK - 1]
+            if after is not None:
+                where.append("rowid < ?")
+                params.append((after[0] * 10 + after[1]) * TRI_SK + after[2])
+            if tickers:
+                # The scope's rowids, matched against the candidate stream in Python. In
+                # the query (rowid IN …) FTS5 probes every trigram per rowid: 0.7-0.95 s
+                # for a 30-company watchlist; a JOIN reads every match before ordering.
+                scope = {r[0] for r in c.execute(
+                    f"SELECT {sk} FROM {src} WHERE has_transcript = 1 "
+                    "AND ticker IN (SELECT value FROM json_each(?))", (json.dumps(list(tickers)),))}
+            sql = f"SELECT rowid FROM tx_tri WHERE {' AND '.join(where)} ORDER BY rowid DESC"
+            deadline = None
+        else:
+            where = ["has_transcript = 1"]
+            if year is not None:
+                where.append("year = ?")
+                params.append(year)
+            if q is not None:
+                where.append("q = ?")
+                params.append(q)
+            if after is not None:
+                where.append("(year, q, id) < (?, ?, ?)")
+                params += list(after)
+            if tickers:
+                where.append("ticker IN (SELECT value FROM json_each(?))")
+                params.append(json.dumps(list(tickers)))
+            sql = f"SELECT {sk} FROM {src} WHERE {' AND '.join(where)} ORDER BY year DESC, q DESC, id DESC"
+            # Exports run in a background job and read ~10,000 texts: 4x the page budget.
+            deadline = started + SHORT_SCAN_BUDGET_S * (4 if limit is None or limit > 1000 else 1)
+        # The check runs in SQLite: lower() in Python cost ~4 s per GB of text. LIKE folds
+        # ASCII case only, which for an ASCII keyword equals lower() except in a text
+        # holding 'İ' or the Kelvin sign (lower() makes them ASCII): those few rows come
+        # back whole and are checked in Python.
+        odd = "instr(transcript_text, char(304)) + instr(transcript_text, char(8490)) > 0"
+        pattern = "%" + needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        cols = "id, ticker, year, quarter, q" + (", transcript_text" if text or window else "")
+        # The word index narrows the candidates whose text is read. Every run of 3+
+        # letters/digits in the keyword sits inside a word of each match, so these ids
+        # are a superset — "tariff": 4,336 ids against 20,862 trigram candidates, which
+        # cost a page 134 ms instead of 30 ms. Pages use it only with the vocabulary
+        # already in memory (the sync thread keeps it loaded; loading takes ~1 s).
+        tokens = {t for t in re.findall(r"[a-z0-9]+", needle) if len(t) >= 3} if len(needle) >= 3 else ()
+
+        def word_ids():
+            if _get_state(c, "tx:words") != "1":
+                return None
+            terms, found = _vocab(c), None
+            for token in tokens:
+                # Inside >1,000 vocabulary words ("the", "100") a token narrows little and
+                # its OR-query costs ~1 s.
+                if sum(token in t for t in terms) > 1000:
+                    continue
+                part = transcript_like_ids(token)
+                if part is None:
+                    return None
+                found = set(part) if found is None else found & set(part)
+            return found
+
+        _word_caches(c)
+        words = word_ids() if tokens and (limit is None or limit > 1000 or _VOCAB["terms"] is not None) else None
+        def check(part):
+            """The candidates of `part` that match, in order — on this thread's connection."""
+            got = {r["id"]: r for r in _conn().execute(
+                f"SELECT {cols}, CASE WHEN {odd} THEN transcript_text END AS odd FROM {src} "
+                f"WHERE id IN ({', '.join('?' * len(part))}) AND has_transcript = 1 "
+                f"AND (transcript_text LIKE ? ESCAPE '\\' OR {odd})",
+                [s % TRI_SK for s in part] + [pattern])}
+            found = []
+            for s in part:
+                r = got.get(s % TRI_SK)
+                if (r is None or (year is not None and r["year"] != year)
+                        or (q is not None and r["q"] != q)
+                        or (r["odd"] is not None and needle not in r["odd"].lower())):
+                    continue
+                row = {k: r[k] for k in ("id", "ticker", "year", "quarter", "q")}
+                if window:
+                    full = r["transcript_text"] or ""
+                    pos = locate_ci(kw, full)
+                    start = max(1, (pos or 0) - window[0])
+                    row["transcript_text"] = None if pos is None else full[start - 1:start - 1 + window[1]]
+                elif text:
+                    row["transcript_text"] = r["transcript_text"]
+                found.append(row)
+            return found
+
+        cur = c.execute(sql, params)
+        size, read = 32, 0
+
+        def next_part():
+            nonlocal size, read
+            while True:
+                fetched = cur.fetchmany(size)
+                if not fetched:
+                    return None
+                size = min(size * 4, 512)
+                part = [r[0] for r in fetched if (scope is None or r[0] in scope)
+                        and (words is None or r[0] % TRI_SK in words)]
+                if part:
+                    read += len(part)
+                    return part
+
+        # Exports read ~10,000 texts: 8 readers in ordered waves (the window pass they
+        # replace read with 14; one reader took 5.6 s for "tariff"'s 4,336 on a cold disk).
+        pool = None
+        if limit is None or limit > 1000:
+            from concurrent.futures import ThreadPoolExecutor
+            pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tx-search")
+        rows, skip = [], max(0, int(offset or 0))
+        try:
+            while limit is None or len(rows) < limit:
+                wave = [part for part in (next_part() for _ in range(8 if pool else 1)) if part]
+                if not wave:
+                    break
+                for found in (pool.map(check, wave) if pool else map(check, wave)):
+                    for row in found:
+                        if skip:
+                            skip -= 1
+                        elif limit is None or len(rows) < limit:
+                            rows.append(row)
+                if deadline and time.perf_counter() > deadline:
+                    log_timing("TRANSCRIPT_LOCAL_SHORT_SCAN_BUDGET", (time.perf_counter() - started) * 1000,
+                               f"keyword={kw!r} read={read}", level="WARNING")
+                    return None
+        finally:
+            if pool:
+                pool.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:
+        slog_warning(f"[NEWS_MIRROR][tx] trigram search failed, using the old path: "
+                     f"{type(exc).__name__}: {str(exc)[:120]}")
+        return None
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    log_timing("TRANSCRIPT_LOCAL_TRIGRAM", elapsed_ms,
+               f"keyword={kw[:80]!r} read={read} rows={len(rows)} offset={offset} limit={limit}",
+               level="WARNING" if elapsed_ms > 500 else "INFO")
+    return rows
 
 
 _DATE_FROM_PARAMS = ("date_from", "d1")

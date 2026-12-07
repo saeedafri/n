@@ -39,6 +39,10 @@ from data.screening_service import (  # noqa: E402
 )
 
 
+# Counts real rows on STG: needs the VPN. CI runs `-m "not db"`.
+pytestmark = pytest.mark.db
+
+
 def rows(sql):
     from core.database import db_manager
     return db_manager.execute_query_readonly_raising(sql)

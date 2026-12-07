@@ -36,18 +36,18 @@ _OIDC_IS_PROD    = bool(_oidc_env_vals & {"production", "prod"})
 _OIDC_IS_STAGING = bool(_oidc_env_vals & {"staging", "stg"}) and not _OIDC_IS_PROD
 if _OIDC_IS_STAGING:
     _DEF_CLIENT_ID     = "market-data"
-    _DEF_CLIENT_SECRET = "dsM(P4*q)Bw%#Y(*%S^y(DT(J*F#PvbBrrQwXX&RIr!!W406"
+    _DEF_CLIENT_SECRET = ""  # App Settings only, never in code
     _DEF_REDIRECT      = "https://marketdata-stg.coresight.com"
 else:  # production (or default)
     _DEF_CLIENT_ID     = "market-data"
-    _DEF_CLIENT_SECRET = "IwtYEUtc9nsi)j8g!LGliVsV!OkVn%dQuv0IZfu9hiy(ZOpr"
+    _DEF_CLIENT_SECRET = ""  # App Settings only, never in code
     _DEF_REDIRECT      = "https://marketdata.coresight.com"
 IDP_BASE_URL        = idp_base_url()   # shared with logout_bridge.py — must not diverge
 IDP_AUTHORIZE_URL   = os.getenv("IDP_AUTHORIZE_URL")   or f"{IDP_BASE_URL}/csr-idp/authorize"
 IDP_TOKEN_URL       = os.getenv("IDP_TOKEN_URL")       or f"{IDP_BASE_URL}/csr-idp/token"
 IDP_USERINFO_URL    = os.getenv("IDP_USERINFO_URL")    or f"{IDP_BASE_URL}/wp-json/csr-idp/v1/userinfo"
 OIDC_CLIENT_ID      = os.getenv("OIDC_CLIENT_ID")     or _DEF_CLIENT_ID
-OIDC_CLIENT_SECRET  = os.getenv("OIDC_CLIENT_SECRET") or _DEF_CLIENT_SECRET
+OIDC_CLIENT_SECRET  = os.getenv("OIDC_CLIENT_SECRET") or _DEF_CLIENT_SECRET  # empty: sign-in fails closed
 OIDC_REDIRECT_URI   = os.getenv("OIDC_REDIRECT_URI")  or _DEF_REDIRECT
 OIDC_SCOPE          = os.getenv("OIDC_SCOPE",          "openid profile email").strip()
 OIDC_STATE_MAX_AGE_SECONDS = int(os.getenv("OIDC_STATE_MAX_AGE_SECONDS", "900"))
@@ -1151,7 +1151,6 @@ try:
                 if _require_auth():
                     st.switch_page("pages/home.py")
             # ── FAST RESTORE: st.context.cookies sync read with timing + overlay ──
-            import urllib.parse as _urlparse
             _t_restore_start = perf_counter()
             _fast_restore_data = None
             _fast_restore_skip_reason = ""
@@ -1165,18 +1164,12 @@ try:
                     f"elapsed={_t_cookie_ms:.1f}ms"
                 )
                 if _fast_raw:
-                    _decoded = _urlparse.unquote(_fast_raw) if isinstance(_fast_raw, str) else _fast_raw
-                    if isinstance(_decoded, str):
-                        _s = _decoded.strip()
-                        if len(_s) >= 2 and _s[0] == _s[-1] and _s[0] in ("'", '"'):
-                            _s = _s[1:-1].strip()
-                        _parsed = json.loads(_s) if _s else {}
-                    else:
-                        _parsed = _decoded
-                    if isinstance(_parsed, dict) and _parsed.get("user_email") and _parsed.get("session_id"):
+                    from core.auth_manager import read_session_cookie
+                    _parsed = read_session_cookie(_fast_raw)
+                    if _parsed:
                         _fast_restore_data = _parsed
                     else:
-                        _fast_restore_skip_reason = "cookie present but missing user_email or session_id"
+                        _fast_restore_skip_reason = "cookie present but unsigned, tampered, expired or logged out"
                 else:
                     _fast_restore_skip_reason = "no auth_session cookie in request headers"
             except Exception as _fe:
@@ -1239,7 +1232,6 @@ try:
                 pass
         else:
             # Fast path: st.context.cookies (sync) with timing + overlay
-            import urllib.parse as _urlparse
             _t_restore_start = perf_counter()
             _auth_ok = False
             _fast_data = None
@@ -1249,9 +1241,9 @@ try:
                 log_timing("FAST_RESTORE_cookie_read", _t_cookie_ms,
                            f"present={'YES' if _raw else 'NO'}", level="WARNING")
                 if _raw:
-                    _decoded = _urlparse.unquote(_raw) if isinstance(_raw, str) else _raw
-                    _data = json.loads(_decoded) if isinstance(_decoded, str) else _decoded
-                    if _data.get("user_email") and _data.get("session_id"):
+                    from core.auth_manager import read_session_cookie
+                    _data = read_session_cookie(_raw)
+                    if _data:
                         st.session_state.auth_data    = _data
                         st.session_state.authenticated = True
                         _auth_ok = True

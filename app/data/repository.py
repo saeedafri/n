@@ -20,6 +20,7 @@ import streamlit as st
 from core.database import db_manager
 from utils.server_logger import log_error, log_structured_error
 from utils.persist import persistent, bind_ram_clear
+from data import ecb_fx
 from utils.constants import get_exchange_code, is_yahoo_suffix, yahoo_symbol
 
 
@@ -902,6 +903,9 @@ _NATIVE_TRANSCRIPT_NGRAM_SEARCH = os.getenv("TRANSCRIPT_NATIVE_NGRAM_SEARCH", "0
 _MYSQL_TRANSCRIPT_BATCH_SIZE = max(8, min(512, int(os.getenv("TRANSCRIPT_NATIVE_BATCH_SIZE", "64"))))
 _MYSQL_TRANSCRIPT_QUERY_MS = int(os.getenv("TRANSCRIPT_NATIVE_QUERY_MS", "5000"))
 _MYSQL_TRANSCRIPT_DEADLINE_SECONDS = float(os.getenv("TRANSCRIPT_NATIVE_DEADLINE_SECONDS", "20"))
+# Export fallback when the local word index cannot answer: full transcript bodies come
+# back from MySQL to verify each match (~43 KB each), so bound how many it reads.
+_EXPORT_MYSQL_CAP = int(os.getenv("TRANSCRIPT_EXPORT_MYSQL_CAP", "2000"))
 
 
 class TranscriptSearchError(RuntimeError):
@@ -3093,6 +3097,13 @@ class EarningsCallRepository:
             scoped_tickers = (clean_ticker,)
         year_filter = int(year) if year and str(year) != 'ALL' else None
         quarter_filter = EarningsCallRepository._parse_quarter_param(quarter) if quarter and quarter != 'ALL' else None
+        from data import news_mirror
+        local = news_mirror.transcript_search(
+            keyword, scoped_tickers, year_filter, quarter_filter, limit, offset, after)
+        if local is not None:
+            log_db_timing("search_transcripts_fulltext.TOTAL", "local_trigram_index",
+                          (time.perf_counter() - total_start) * 1000, rows=len(local), ticker=str(ticker or ''))
+            return local
         if _NATIVE_TRANSCRIPT_NGRAM_SEARCH:
             from data.transcript_infix import InfixSearchError, search_page
             try:
@@ -3155,8 +3166,7 @@ class EarningsCallRepository:
         limit: int = 10000,
     ) -> List[Dict]:
         """Return keyword-centered transcript windows for full Excel export."""
-        from utils.server_logger import log_db_timing
-        import re as _re
+        from utils.server_logger import log_db_timing, log_timing
         import time
 
         total_start = time.perf_counter()
@@ -3174,102 +3184,50 @@ class EarningsCallRepository:
         if allowed_tickers is not None and not scoped_tickers:
             return []
 
-        words = [w.lower() for w in _re.findall(r"[A-Za-z0-9]+", keyword)]
-        needle = words[0] if words else keyword.lower()
-        params: Dict = {"limit": limit}
-
-        # PASS 1 — fast: matching ids + metadata ONLY (no transcript_text).
-        # Selecting the LONGTEXT inside the FULLTEXT scan forces a random read of
-        # every matched row (~150s+ for a word in every transcript). Light columns
-        # return in ~2s; the keyword windows are fetched by primary key in pass 2.
-        _LIGHT = "SELECT id, ticker, year, quarter, q FROM coreiq_av_earnings_call_transcripts "
-        # One company: the ticker index + LIKE, same reason as search_transcripts_fulltext
-        # (FULLTEXT scored every matching transcript before the ticker filter: 19.6s
-        # for 2 rows). The windows below are cut on the same substring LIKE matches.
+        # Windows are cut on the WHOLE keyword: matching is a literal substring of
+        # the keyword (what the on-screen search shows), so a phrase's window must be
+        # centred on the phrase, not on its first word (which could sit earlier and
+        # push the phrase outside the 8,000-char window).
+        needle = keyword.lower()
         single_ticker = bool(ticker and ticker != 'ALL')
-        if len(keyword) >= 3 and not single_ticker:
-            # NATURAL LANGUAGE mode — BOOLEAN mode is 30–230s on this table.
-            base_query = _LIGHT + (
-                "WHERE MATCH(transcript_text) AGAINST (:kw IN NATURAL LANGUAGE MODE) "
-                "AND has_transcript = 1"
-            )
-            params["kw"] = keyword
-        else:
-            base_query = _LIGHT + "WHERE transcript_text LIKE :kw AND has_transcript = 1"
-            params["kw"] = f"%{keyword}%"
-
-        if ticker and ticker != 'ALL':
+        if single_ticker:
             clean_ticker = str(ticker).strip().upper()
             if scoped_tickers and clean_ticker not in scoped_tickers:
                 return []
-            base_query += " AND ticker = :ticker"
-            params["ticker"] = clean_ticker
-        elif scoped_tickers:
-            wl_keys = []
-            for idx, scoped_ticker in enumerate(scoped_tickers):
-                key = f"wl_ticker_{idx}"
-                wl_keys.append(f":{key}")
-                params[key] = scoped_ticker
-            base_query += f" AND ticker IN ({', '.join(wl_keys)})"
-
-        if year and str(year) != 'ALL':
-            base_query += " AND year = :year"
-            params["year"] = int(year) if isinstance(year, str) else year
-
-        if quarter and quarter != 'ALL':
-            q_int = EarningsCallRepository._parse_quarter_param(quarter)
-            if q_int:
-                base_query += " AND q = :quarter_q"
-                params["quarter_q"] = q_int
-
-        # No SQL ORDER BY: ORDER BY on a FULLTEXT query disables ranking and
-        # filesorts every matched row (170s+ for a common word). Fetch by
-        # relevance (fast) and sort by date in Python below.
-        base_query += " LIMIT :limit"
-
+            scoped_tickers = (clean_ticker,)
         _year_f = (int(year) if isinstance(year, str) else year) if year and str(year) != 'ALL' else None
         _q_f = EarningsCallRepository._parse_quarter_param(quarter) if quarter and quarter != 'ALL' else None
 
+        # PASS 1 — matching ids, newest first, from the SAME two bounded paths the
+        # on-screen search uses. This used to run MATCH(transcript_text) AGAINST(...)
+        # for All Companies, but STG has no FULLTEXT index on that column: MySQL
+        # 1191, swallowed as "0 rows", then an UNBOUNDED LIKE over ~2 GB of text that
+        # timed out and was swallowed too — so the CSV never arrived.
+        _BEFORE, _WINDOW = 3000, 8000     # see PASS 2
         metadata_start = time.perf_counter()
-        metadata_rows = None
-        if len(keyword) < 3 and not single_ticker:
+        from data import news_mirror
+        # The trigram path cuts each window while it checks the match (one read of
+        # each transcript instead of two); PASS 2 then only fetches the ones it left out.
+        metadata_rows = news_mirror.transcript_search(
+            keyword, scoped_tickers, _year_f, _q_f, limit=limit, window=(_BEFORE, _WINDOW))
+        prefilled = {int(r["id"]): r.pop("transcript_text") for r in metadata_rows or []
+                     if r.get("transcript_text") is not None}
+        if metadata_rows is None:
             metadata_rows = EarningsCallRepository._like_page_from_word_index(
                 keyword, scoped_tickers, _year_f, _q_f, None, 0, cap=limit)
         if metadata_rows is None:
-            metadata_rows = db_manager.execute_query_readonly(base_query, params)
+            # Local word index not ready (copy restoring after a deploy) or the keyword
+            # holds a space/punctuation: bounded MySQL batches, which RAISE on timeout
+            # instead of returning a silent empty result.
+            metadata_rows = [
+                {k: r.get(k) for k in ("id", "ticker", "year", "quarter", "q")}
+                for r in EarningsCallRepository._search_transcripts_mysql(
+                    keyword, scoped_tickers, _year_f, _q_f, min(limit, _EXPORT_MYSQL_CAP), 0)
+            ]
         metadata_ms = (time.perf_counter() - metadata_start) * 1000
-
-        if not metadata_rows and len(keyword) >= 3 and not single_ticker:
-            fallback = _LIGHT + "WHERE transcript_text LIKE :kw AND has_transcript = 1"
-            fb_params: Dict = {"kw": f"%{keyword}%", "limit": limit}
-            if ticker and ticker != 'ALL':
-                clean_ticker = str(ticker).strip().upper()
-                if scoped_tickers and clean_ticker not in scoped_tickers:
-                    return []
-                fallback += " AND ticker = :ticker"
-                fb_params["ticker"] = clean_ticker
-            elif scoped_tickers:
-                wl_keys = []
-                for idx, scoped_ticker in enumerate(scoped_tickers):
-                    key = f"fb_wl_ticker_{idx}"
-                    wl_keys.append(f":{key}")
-                    fb_params[key] = scoped_ticker
-                fallback += f" AND ticker IN ({', '.join(wl_keys)})"
-            if year and str(year) != 'ALL':
-                fallback += " AND year = :year"
-                fb_params["year"] = int(year) if isinstance(year, str) else year
-            if quarter and quarter != 'ALL':
-                q_int = EarningsCallRepository._parse_quarter_param(quarter)
-                if q_int:
-                    fallback += " AND q = :quarter_q"
-                    fb_params["quarter_q"] = q_int
-            fallback += " LIMIT :limit"
-            fb_start = time.perf_counter()
-            metadata_rows = EarningsCallRepository._like_page_from_word_index(
-                keyword, scoped_tickers, _year_f, _q_f, None, 0, cap=limit)
-            if metadata_rows is None:
-                metadata_rows = db_manager.execute_query_readonly(fallback, fb_params)
-            metadata_ms += (time.perf_counter() - fb_start) * 1000
+        if len(metadata_rows) >= limit:
+            log_timing("TRANSCRIPT_EXPORT_TRUNCATED", metadata_ms,
+                       f"keyword={keyword[:80]!r} rows={len(metadata_rows)} limit={limit}", level="WARNING")
 
         if not metadata_rows:
             return []
@@ -3286,13 +3244,15 @@ class EarningsCallRepository:
         # speedup here is raising parallelism (10→14, pool is 15). A smaller
         # window would cut ~40% more but risks truncating long paragraphs.
         # LOCATE has no LOWER() (column collation is *_ci).
-        _BEFORE, _WINDOW = 3000, 8000
 
         def _fetch_window_batch(batch_ids: List[int]) -> List[Dict]:
             # Windows the local copy can cut exactly as MySQL's LOCATE would
             # (verified identical on 12,000 transcripts); the rest from MySQL.
             from data import news_mirror
-            local = news_mirror.transcript_windows(batch_ids, needle, _BEFORE, _WINDOW)
+            local = {rid: prefilled[rid] for rid in batch_ids if rid in prefilled}
+            missing = [rid for rid in batch_ids if rid not in local]
+            if missing:
+                local.update(news_mirror.transcript_windows(missing, needle, _BEFORE, _WINDOW))
             out: List[Dict] = []
             for rid in batch_ids:
                 if rid in local:
@@ -3313,7 +3273,7 @@ class EarningsCallRepository:
                 "GREATEST(1, LOCATE(:needle, transcript_text) - :bc), :wc) AS transcript_text "
                 f"FROM coreiq_av_earnings_call_transcripts WHERE id IN ({', '.join(id_keys)})"
             )
-            for row in db_manager.execute_query_readonly(batch_sql, batch_params):
+            for row in db_manager.execute_query_readonly_raising(batch_sql, batch_params):
                 meta = rows_by_id.get(int(row["id"]), {}).copy()
                 meta["transcript_text"] = row.get("transcript_text") or ""
                 out.append(meta)
@@ -6230,7 +6190,9 @@ class RatiosRepository:
         return scores
 
 class ForexRepository:
-    """Repository for currency conversion rates from coreiq_av_forex_daily table."""
+    """Currency conversion rates: ECB reference rates (data/ecb_fx.py) first, the
+    Alpha Vantage table coreiq_av_forex_daily only when the ECB file is unavailable
+    or does not quote the currency."""
 
     @staticmethod
     @st.cache_data(ttl=3600, show_spinner=False)
@@ -6249,6 +6211,11 @@ class ForexRepository:
         """
         if from_currency == to_currency:
             return 1.0
+
+        pair = ecb_fx.pair_series(ecb_fx.read_rates(), from_currency, to_currency)
+        rate = ecb_fx.rate_on(pair, as_of_date) if pair is not None else None
+        if rate is not None:
+            return rate
 
         # Query the forex table for the most recent rate
         if as_of_date:
@@ -6296,6 +6263,9 @@ class ForexRepository:
         """Currencies that from_currency can be directly converted TO (no reverse/bridge).
         The from_currency itself is always included first (= no conversion, rate 1.0).
         """
+        quoted = ecb_fx.quoted_currencies(ecb_fx.read_rates())
+        if from_currency in quoted:
+            return [from_currency] + [c for c in quoted if c != from_currency]
         query = """
             SELECT DISTINCT to_currency
             FROM coreiq_av_forex_daily
@@ -6313,6 +6283,9 @@ class ForexRepository:
         """Currencies that can be directly converted TO to_currency (no reverse/bridge).
         The to_currency itself is always included first (= no conversion, rate 1.0).
         """
+        quoted = ecb_fx.quoted_currencies(ecb_fx.read_rates())
+        if to_currency in quoted:
+            return [to_currency] + [c for c in quoted if c != to_currency]
         query = """
             SELECT DISTINCT from_currency
             FROM coreiq_av_forex_daily
@@ -6350,6 +6323,10 @@ class ForexRepository:
 
         if not as_of_dates:
             return {}
+
+        pair = ecb_fx.pair_series(ecb_fx.read_rates(), from_currency, to_currency)
+        if pair is not None:
+            return {d: ecb_fx.rate_on(pair, d) or 1.0 for d in as_of_dates}
 
         # Build a query that fetches the closest rate on or before each date
         # We use a lateral-join style approach via a subquery for each date
@@ -10542,32 +10519,6 @@ class SegmentDataRepository:
             params[key] = pattern
         return " OR ".join(parts), params
 
-    _YEAR_SQL_TPL = """
-        SELECT DISTINCT report_fiscal_year
-        FROM coreiq_filing_metrics_v5
-        WHERE ticker = :ticker
-          AND is_dimensioned = 1
-          AND numeric_value IS NOT NULL
-          AND doc_type = '10-K'
-          AND ({dim_clause})
-        ORDER BY report_fiscal_year ASC
-    """
-
-    _ROW_SQL_TPL = """
-        SELECT original_label, numeric_value, unit_ref, report_fiscal_year,
-               dimension_label, dimension_member_label, concept,
-               period_type, period_start, period_end, period_instant,
-               dimension, full_dimension_label, filing_date
-        FROM coreiq_filing_metrics_v5
-        WHERE ticker = :ticker
-          AND is_dimensioned = 1
-          AND numeric_value IS NOT NULL
-          AND doc_type = '10-K'
-          AND report_fiscal_year = :year
-          AND ({dim_clause})
-        ORDER BY full_dimension_label ASC, original_label ASC
-    """
-
     # Quarterly: distinct 3-month period_end dates in date range
     _QUARTER_PERIODS_SQL_TPL = """
         SELECT DISTINCT period_end
@@ -10583,7 +10534,11 @@ class SegmentDataRepository:
         ORDER BY period_end ASC
     """
 
-    # Quarterly: all rows for a specific period_end (3-month only)
+    # Quarterly: all rows for a specific period_end (3-month only). One query per
+    # quarter on purpose: rows tied on (segment, line label) keep the order this
+    # query returns them in and the builder keeps the first, so a single query over
+    # all quarters (other plan, other tie order) changed "Other" and total values
+    # for TGT, LOW, KR, TJX and CVS (parity run 2026-12-06).
     _QUARTER_ROW_SQL_TPL = """
         SELECT original_label, numeric_value, unit_ref,
                dimension_label, dimension_member_label, concept,
@@ -11889,103 +11844,13 @@ class SegmentDataRepository:
     # ── DB fetchers ────────────────────────────────────────────────────────
 
     @staticmethod
-    def _fetch_db_years(ticker: str) -> List[int]:
-        from utils.constants import SEGMENT_ALL_AXES
-        clause, params = SegmentDataRepository._build_dim_clause(SEGMENT_ALL_AXES)
-        sql = SegmentDataRepository._YEAR_SQL_TPL.format(dim_clause=clause)
-        rows = db_manager.execute_query_readonly(sql, {"ticker": ticker, **params})
-        return sorted(r['report_fiscal_year'] for r in rows if r.get('report_fiscal_year'))
-
-    @staticmethod
-    def _fetch_db_year_rows(ticker: str, year: int) -> List[Dict[str, Any]]:
-        from utils.constants import SEGMENT_ALL_AXES
-        clause, params = SegmentDataRepository._build_dim_clause(SEGMENT_ALL_AXES)
-        sql = SegmentDataRepository._ROW_SQL_TPL.format(dim_clause=clause)
-        dim_rows = db_manager.execute_query_readonly(sql, {"ticker": ticker, "year": year, **params}) or []
-        ndim_sql = """
-            SELECT original_label, numeric_value, unit_ref, report_fiscal_year,
-                   NULL AS dimension_label, NULL AS dimension_member_label, concept,
-                   period_type, period_start, period_end, period_instant,
-                   NULL AS dimension, NULL AS full_dimension_label, filing_date
-            FROM coreiq_filing_metrics_v5
-            WHERE ticker = :ticker
-              AND is_dimensioned = 0
-              AND numeric_value IS NOT NULL
-              AND doc_type = '10-K'
-              AND report_fiscal_year = :year
-            ORDER BY original_label ASC
-        """
-        ndim_rows = db_manager.execute_query_readonly(ndim_sql, {"ticker": ticker, "year": year}) or []
-        for r in ndim_rows:
-            r['_is_ndim'] = True
-        return dim_rows + ndim_rows
-
-    @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
-    @persistent("segment_rows")
-    def _fetch_all_db_rows(ticker: str, data_version: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Fetch ALL dimensioned + consolidated rows for a ticker.
-
-        Persisted per ticker on disk (survives deploys): the two queries return
-        ~2k dimensioned + ~9k consolidated rows and cost 3-5s cold, paid by the
-        first viewer of every ticker after each deploy. Refreshed in the background
-        when the ticker's 10-K rows change.
-        """
-        from utils.materialize import materialized_or_build
-        if not re.fullmatch(r"[A-Za-z0-9.^-]{1,20}", ticker or ""):
-            return SegmentDataRepository._query_all_db_rows(ticker)
-        return materialized_or_build(
-            f"segment_rows_{ticker}",
-            lambda: {"rows": SegmentDataRepository._query_all_db_rows(ticker, raising=True)},
-            SegmentDataRepository._segment_rows_sources(ticker),
-        clear=lambda: SegmentDataRepository._fetch_all_db_rows.clear())["rows"]
-
-    @staticmethod
-    def _segment_rows_sources(ticker: str) -> List[Dict[str, str]]:
-        # MAX(id) moves on a new filing and on a re-ingest (new ids), not only
-        # when the row count changes; covered by idx_v2_ticker_doctype.
-        return [{"table": "coreiq_filing_metrics_v5", "signal": "MAX(id)",
-                 "where": f"ticker = '{ticker}' AND doc_type = '10-K'"}]
-
-    @staticmethod
-    def build_segment_rows_on_disk(tickers: List[str]) -> int:
-        """Write the segment-rows disk cache for every ticker that has none yet.
-
-        The first view of a ticker's Segment tab otherwise builds it live (STG
-        03-Oct: 2.7s ADT, 12s M). Disk only — nothing is kept in RAM — and the
-        cache dir survives deploys, so later boots skip every ticker already
-        built; the freshness check on first read refreshes changed ones.
-        Returns how many tickers were built.
-        """
-        from utils.materialize import on_disk, storing, write_materialized
-        if not storing():
-            return 0    # nothing would be kept: the sweep only loaded the DB
-        built = 0
-        for ticker in tickers:
-            name = f"segment_rows_{ticker}"
-            if not re.fullmatch(r"[A-Za-z0-9.^-]{1,20}", ticker or "") or on_disk(name):
-                continue
-            started = time.perf_counter()
-            try:
-                rows = SegmentDataRepository._query_all_db_rows(ticker, raising=True)
-            except Exception:
-                continue
-            write_materialized(name, {"rows": rows}, SegmentDataRepository._segment_rows_sources(ticker))
-            built += 1
-            # Run ~25% of the time: decoding ~10k rows per company held the one
-            # core the app has, and page loads waited behind it (perf run 10-Oct:
-            # repeat loads 0.9 s -> 2.4 s while the sweep ran unthrottled).
-            time.sleep(3 * (time.perf_counter() - started))
-        return built
-
-    @staticmethod
     def _query_all_db_rows(ticker: str, raising: bool = False) -> List[Dict[str, Any]]:
-        """One dim query + one ndim query covering every fiscal year (was 2
-        queries × N years through a 6-worker pool — 5.2s inside TAB_Segments
-        on STG 03-Jul; now 3 round-trips total). The deterministic sort below
-        is unchanged, so downstream classification sees identical input.
-        raising=True: DB errors raise instead of returning [], so an error is
-        never persisted as "no segment data".
+        """Every 10-K segment row and consolidated row of a company: two queries.
+        Only the Segments store (data/segment_store.py) calls this, in the
+        background; the page never reads raw rows. The years come from the
+        dimensioned rows themselves (a separate DISTINCT-years query cost a third
+        round trip). raising=True: DB errors raise instead of returning [], so an
+        error is never stored as "no segment data".
         """
         from utils.constants import SEGMENT_ALL_AXES
         from utils.server_logger import log_db_timing
@@ -11994,16 +11859,6 @@ class SegmentDataRepository:
         _query = (db_manager.execute_query_readonly_raising if raising
                   else db_manager.execute_query_readonly)
         clause, params = SegmentDataRepository._build_dim_clause(SEGMENT_ALL_AXES)
-        years = sorted(
-            r['report_fiscal_year']
-            for r in _query(SegmentDataRepository._YEAR_SQL_TPL.format(dim_clause=clause),
-                            {"ticker": ticker, **params})
-            if r.get('report_fiscal_year')
-        )
-        if not years:
-            return []
-        year_keys = {f"y{i}": y for i, y in enumerate(years)}
-        year_ph = ", ".join(f":{k}" for k in year_keys)
         dim_sql = f"""
             SELECT original_label, numeric_value, unit_ref, report_fiscal_year,
                    dimension_label, dimension_member_label, concept,
@@ -12014,15 +11869,18 @@ class SegmentDataRepository:
               AND is_dimensioned = 1
               AND numeric_value IS NOT NULL
               AND doc_type = '10-K'
-              AND report_fiscal_year IN ({year_ph})
               AND ({clause})
             ORDER BY report_fiscal_year ASC, full_dimension_label ASC, original_label ASC
         """
         all_rows: List[Dict[str, Any]] = [
-            dict(r) for r in _query(
-                dim_sql, {"ticker": ticker, **year_keys, **params},
-            ) or []
+            dict(r) for r in _query(dim_sql, {"ticker": ticker, **params}) or []
+            if r.get('report_fiscal_year')
         ]
+        years = sorted({r['report_fiscal_year'] for r in all_rows})
+        if not years:
+            return []
+        year_keys = {f"y{i}": y for i, y in enumerate(years)}
+        year_ph = ", ".join(f":{k}" for k in year_keys)
         ndim_sql = f"""
             SELECT original_label, numeric_value, unit_ref, report_fiscal_year,
                    NULL AS dimension_label, NULL AS dimension_member_label, concept,
@@ -12045,7 +11903,7 @@ class SegmentDataRepository:
             r['_is_ndim'] = True
         all_rows.extend(ndim_rows)
         log_db_timing(
-            "SegmentDataRepository._fetch_all_db_rows",
+            "SegmentDataRepository._query_all_db_rows",
             "coreiq_filing_metrics_v5",
             (_t.perf_counter() - _t0) * 1000,
             rows=len(all_rows),
@@ -12076,49 +11934,36 @@ class SegmentDataRepository:
         return all_rows
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
-    @persistent("segment_rows_q")
     def _fetch_all_db_rows_quarterly(ticker: str, start_date: date, end_date: date,
-                                     data_version: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Fetch all 3-month dimensioned rows from 10-Q filings for a date range."""
-        from concurrent.futures import ThreadPoolExecutor, as_completed
+                                     raising: bool = False) -> List[Dict[str, Any]]:
+        """All 3-month dimensioned rows from 10-Q filings in a date range, plus the
+        consolidated rows of the same quarters (exact totals). Only the Segments
+        store calls this, in the background. raising=True: DB errors raise."""
+        from concurrent.futures import ThreadPoolExecutor
         from utils.constants import SEGMENT_ALL_AXES
+        _query = (db_manager.execute_query_readonly_raising if raising
+                  else db_manager.execute_query_readonly)
         clause, params = SegmentDataRepository._build_dim_clause(SEGMENT_ALL_AXES)
-
-        # Get distinct 3-month period_ends in range
-        periods_sql = SegmentDataRepository._QUARTER_PERIODS_SQL_TPL.format(dim_clause=clause)
-        period_rows = db_manager.execute_query_readonly(
-            periods_sql, {"ticker": ticker, "start_date": start_date, "end_date": end_date, **params}
-        )
-        period_ends = []
-        for r in (period_rows or []):
-            pe = r.get('period_end')
-            if pe:
-                pe = pe.date() if hasattr(pe, 'date') else pe
-                period_ends.append(pe)
-
+        period_rows = _query(SegmentDataRepository._QUARTER_PERIODS_SQL_TPL.format(dim_clause=clause),
+                             {"ticker": ticker, "start_date": start_date, "end_date": end_date, **params})
+        period_ends = [r['period_end'] for r in period_rows or [] if r.get('period_end')]
         if not period_ends:
             return []
-
-        all_rows: List[Dict[str, Any]] = []
         row_sql = SegmentDataRepository._QUARTER_ROW_SQL_TPL.format(dim_clause=clause)
-        total_sql = SegmentDataRepository._QUARTER_TOTAL_SQL_TPL
 
         def _fetch_period(pe):
-            dim_rows = db_manager.execute_query_readonly(row_sql, {"ticker": ticker, "period_end": pe, **params}) or []
-            ndim_rows = db_manager.execute_query_readonly(total_sql, {"ticker": ticker, "period_end": pe}) or []
+            dim_rows = _query(row_sql, {"ticker": ticker, "period_end": pe, **params}) or []
+            ndim_rows = _query(SegmentDataRepository._QUARTER_TOTAL_SQL_TPL,
+                               {"ticker": ticker, "period_end": pe}) or []
             # Tag non-dimensioned rows so _build_segment_tables_quarterly can use them as totals
             for r in ndim_rows:
                 r['_is_ndim'] = True
             return dim_rows + ndim_rows
 
+        all_rows: List[Dict[str, Any]] = []
         with ThreadPoolExecutor(max_workers=min(len(period_ends), 6)) as pool:
-            futs = {pool.submit(_fetch_period, pe): pe for pe in period_ends}
-            for fut in as_completed(futs):
-                rows = fut.result()
-                if rows:
-                    all_rows.extend(rows)
-
+            for rows in pool.map(_fetch_period, period_ends):
+                all_rows.extend(rows)
         all_rows.sort(key=lambda r: (
             r.get('period_end') or date.min,
             r.get('full_dimension_label') or '',
@@ -12506,11 +12351,10 @@ class SegmentDataRepository:
         """, {"ticker": ticker, "start_date": start_date, "end_date": end_date})
 
     @staticmethod
-    def _build_segment_tables_from_db(ticker: str, start_date: date, end_date: date,
-                                      data_version: Optional[str] = None) -> Dict[str, Any]:
+    def _build_segment_tables_from_db(ticker: str, start_date: date, end_date: date) -> Dict[str, Any]:
         """Process DB rows into CapIQ-style Business + Geographic tables."""
         return SegmentDataRepository._build_segment_tables_from_rows(
-            ticker, SegmentDataRepository._fetch_all_db_rows(ticker, data_version), start_date, end_date)
+            ticker, SegmentDataRepository._query_all_db_rows(ticker, raising=True), start_date, end_date)
 
     @staticmethod
     def _build_segment_tables_from_rows(ticker: str, all_rows, start_date: date, end_date: date) -> Dict[str, Any]:
@@ -12700,7 +12544,7 @@ class SegmentDataRepository:
 
     @staticmethod
     def _build_segment_tables_quarterly(ticker: str, start_date: date, end_date: date,
-                                        data_version: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                                        rows: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
         """Process 10-Q rows into CapIQ-style quarterly segment tables.
 
         Uses YYYYMMDD integer keys so the rendering layer works unchanged.
@@ -12708,7 +12552,8 @@ class SegmentDataRepository:
         """
         from utils.constants import SEGMENT_METRIC_GROUPS, SEGMENT_SKIP_MEMBERS
 
-        all_rows = SegmentDataRepository._fetch_all_db_rows_quarterly(ticker, start_date, end_date, data_version)
+        all_rows = (rows if rows is not None else
+                    SegmentDataRepository._fetch_all_db_rows_quarterly(ticker, start_date, end_date))
         if not all_rows:
             return None
         all_rows = SegmentDataRepository._newest_filing_first(
@@ -13077,74 +12922,43 @@ class SegmentDataRepository:
             return date(year, 12, 31)
 
     # ── Public API ─────────────────────────────────────────────────────────
+    # Every read comes from the Segments store (data/segment_store.py): one small
+    # prebuilt file per company with exactly what the tab shows, rebuilt in the
+    # background when the company's rows change. No read touches the database;
+    # a company with nothing stored yet reads as empty with "pending": True.
+
+    # One stored table per company and period type, whatever range a viewer picks:
+    # every range reads the same numbers, and the screener reads them too.
+    FULL_START, FULL_END = date(1990, 1, 1), date(2100, 12, 31)
+
+    @staticmethod
+    def _stored_part(ticker: str, period_type: str, fresh: bool = False,
+                     for_page: bool = True) -> Optional[Dict[str, Any]]:
+        from data import segment_store
+        bundle = (segment_store.current(ticker) if fresh else
+                  segment_store.get(ticker, segment_store.VIEWER if for_page else segment_store.SWEEP))
+        if bundle is None:
+            return None
+        return bundle["quarterly" if (period_type or "").lower() == "quarterly" else "annual"]
 
     @staticmethod
     def get_date_range(ticker: str, period_type: str = "annual") -> Tuple[Optional[date], Optional[date]]:
-        if period_type.lower() == "quarterly":
-            # Use a wide window to find the full quarterly date range
-            _wide = date(2010, 1, 1)
-            _wide_end = date(2030, 12, 31)
-            rows = SegmentDataRepository._fetch_all_db_rows_quarterly(ticker, _wide, _wide_end)
-            if not rows:
-                return None, None
-            pes = sorted(set(
-                (r['period_end'].date() if hasattr(r['period_end'], 'date') else r['period_end'])
-                for r in rows if r.get('period_end')
-            ))
-            if not pes:
-                return None, None
-            return pes[0], pes[-1]
-        rows = SegmentDataRepository._fetch_all_db_rows(ticker)
-        if not rows:
-            return None, None
-        years = sorted(SegmentDataRepository._fiscal_year_ends(rows))
-        if not years:
-            return None, None
-        _fye_m = SegmentDataRepository._fye_month(ticker)
-        return (SegmentDataRepository._fye_display_date(years[0], _fye_m),
-                SegmentDataRepository._fye_display_date(years[-1], _fye_m))
+        dates = SegmentDataRepository.get_available_dates(ticker, period_type)
+        return (dates[0], dates[-1]) if dates else (None, None)
 
     @staticmethod
     def get_available_dates(ticker: str, period_type: str = "annual") -> List[date]:
-        if period_type.lower() == "quarterly":
-            _wide = date(2010, 1, 1)
-            _wide_end = date(2030, 12, 31)
-            rows = SegmentDataRepository._fetch_all_db_rows_quarterly(ticker, _wide, _wide_end)
-            return sorted(set(
-                (r['period_end'].date() if hasattr(r['period_end'], 'date') else r['period_end'])
-                for r in rows if r.get('period_end')
-            ))
-        rows = SegmentDataRepository._fetch_all_db_rows(ticker)
-        # The table's own year keys, so the dropdown offers exactly its columns.
-        years = sorted(SegmentDataRepository._fiscal_year_ends(rows))
-        _fye_m = SegmentDataRepository._fye_month(ticker)
-        return [SegmentDataRepository._fye_display_date(y, _fye_m) for y in years]
+        """Annual: the table's own fiscal years (FYE-month display dates), so the
+        dropdown offers exactly its columns. Quarterly: 3-month period ends, 2010-2030."""
+        part = SegmentDataRepository._stored_part(ticker, period_type)
+        return list(part["dates"]) if part else []
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
-    @persistent("segment_has_quarterly")
     def has_quarterly_segment_data(ticker: str) -> bool:
-        """Quick check: does this ticker have any quarterly segment rows in the DB?
-
-        SELECT 1 stops at the first match; COUNT(*) read every matching row
-        first (STG 03-Oct: 2.4-3.8s per ticker on first view, 1 row-fetch now).
-        """
-        from utils.constants import SEGMENT_ALL_AXES
-        clause, params = SegmentDataRepository._build_dim_clause(SEGMENT_ALL_AXES)
-        sql = f"""
-            SELECT 1 AS found
-            FROM coreiq_filing_metrics_v5
-            WHERE ticker = :ticker
-              AND is_dimensioned = 1
-              AND numeric_value IS NOT NULL
-              AND doc_type IN ('10-Q-Q1', '10-Q-Q2', '10-Q-Q3')
-              AND period_start IS NOT NULL AND period_end IS NOT NULL
-              AND DATEDIFF(period_end, period_start) BETWEEN 80 AND 100
-              AND ({clause})
-            LIMIT 1
-        """
-        r = db_manager.execute_query_readonly(sql, {"ticker": ticker, **params})
-        return bool(r)
+        """Does this company file 3-month segment rows (10-Q)? Shows the Quarterly option."""
+        from data import segment_store
+        bundle = segment_store.get(ticker)
+        return bool(bundle and bundle["has_quarterly"])
 
     @staticmethod
     @functools.lru_cache(maxsize=1)
@@ -13167,50 +12981,54 @@ class SegmentDataRepository:
         return hashlib.sha1("".join(parts).encode("utf-8", "replace")).hexdigest()[:12]
 
     @staticmethod
-    @st.cache_data(ttl=3600, show_spinner=False)  # memory fast path; the disk copy is below
     def get_segment_data(ticker: str, start_date: date, end_date: date, period_type: str = "annual") -> Dict[str, Any]:
-        """Segments tab tables, built once per company and stored on the persistent
-        cache dir (/home/mdp-cache on Azure — survives restarts and deploys).
-        Building costs 1-2.5 s of rules per company view; a stored copy is read in
-        milliseconds. A company is rebuilt only when it gets new filing rows (the
-        persist layer watches coreiq_filing_metrics_v5 ids per ticker), when a table
-        it reads is written, or when rules_version() changes."""
-        full = SegmentDataRepository.full_segment_tables(ticker, period_type)
-        return SegmentDataRepository._within_dates(full, start_date, end_date)
+        """Segments tab tables cut to the viewer's range.
 
-    # One stored table per company and period type, whatever range a viewer picks:
-    # every range reads the same numbers, and the screener reads them too.
-    FULL_START, FULL_END = date(1990, 1, 1), date(2100, 12, 31)
+        Returns:
+            {
+                "years": [2020, 2021, ...],
+                "period_dates": {2020: date, ...},
+                "business_segments": {
+                    "Revenues": {"North America": {2020: 236282.0, ...}, ...},
+                    "Operating Profit Before Tax": {...},
+                    "Assets": {...},
+                    "Depreciation & Amortization": {...},
+                    "Capital Expenditure": {...},
+                },
+                "geo_segments": {
+                    "Revenues": {"United States": {2020: 263520.0, ...}, ...},
+                },
+                "source": "db" | "edgartools" | "none",
+            }
+        Values are in Millions (raw XBRL dollars / 1_000_000). Quarterly columns are
+        YYYYMMDD integer keys."""
+        part = SegmentDataRepository._stored_part(ticker, period_type)
+        full = part["tables"] if part else SegmentDataRepository.full_segment_tables(ticker, period_type)
+        return SegmentDataRepository._within_dates(full, start_date, end_date)
 
     @staticmethod
     def full_segment_tables(ticker: str, period_type: str = "annual", fresh: bool = False) -> Dict[str, Any]:
         """The Segments tab's tables over every year on file — the single source the
         tab (filtered to the viewer's range) and the screener's segment index read.
-
-        Keyed by the company's data version, so a load by the data team is a new
-        key: the next read builds from the new rows, with nothing to run by hand
-        and no stale copy served. The tab reads the version through a two-minute
-        memory cache; `fresh=True` (the screener's index refresh) reads it live."""
-        version = (SegmentDataRepository.current_data_version(ticker) if fresh
-                   else SegmentDataRepository.data_version(ticker))
-        return SegmentDataRepository._stored_segment_tables(
-            ticker, SegmentDataRepository.FULL_START, SegmentDataRepository.FULL_END,
-            period_type.lower(), SegmentDataRepository.rules_version(), version)
-
-    @staticmethod
-    @st.cache_data(ttl=120, show_spinner=False)
-    def data_version(ticker: str) -> str:
-        return SegmentDataRepository.current_data_version(ticker)
+        `fresh=True` (background jobs) checks the company's data version now and
+        rebuilds it on the spot if it changed; pages never wait on that. A missing
+        company read here (the screener) queues behind page viewers."""
+        part = SegmentDataRepository._stored_part(ticker, period_type, fresh, for_page=False)
+        if part is None:
+            return {"years": [], "period_dates": {}, "business_segments": {}, "geo_segments": {},
+                    "source": "none", "pending": True}
+        return part["tables"]
 
     @staticmethod
     def current_data_version(ticker: str) -> str:
         """Changes whenever the company's rows in coreiq_filing_metrics_v5 do: a row
         added or re-inserted (newest id — ids are auto-increment) or removed (count).
-        Index-only (0.4 s); MAX(data_insert_timestamp) read every row (6-7 s idle,
-        45-85 s during the boot warm-up) and only ever moved with MAX(id)."""
-        row = db_manager.fetch_one(
+        Index-only (~0.3 s). Raises on a DB error, so a failed check never looks
+        like a change or a match."""
+        rows = db_manager.execute_query_readonly_raising(
             "SELECT MAX(id) AS newest, COUNT(*) AS n "
-            "FROM coreiq_filing_metrics_v5 WHERE ticker = :ticker", {"ticker": ticker}) or {}
+            "FROM coreiq_filing_metrics_v5 WHERE ticker = :ticker", {"ticker": ticker})
+        row = rows[0] if rows else {}
         return f"{row.get('newest')}:{row.get('n')}"
 
     @staticmethod
@@ -13247,65 +13065,6 @@ class SegmentDataRepository:
             out["metric_totals"] = {section: {metric: cut(by) for metric, by in metrics.items()}
                                     for section, metrics in tables["metric_totals"].items()}
         return out
-
-    @staticmethod
-    @persistent("segment_tables")
-    def _stored_segment_tables(ticker: str, start_date: date, end_date: date,
-                               period_type: str, rules_version: str,
-                               data_version: Optional[str] = None) -> Dict[str, Any]:
-        """Get segment data in CapIQ format — two tables: Business + Geographic.
-
-        Cached (ttl=3600): the Segment tab render AND the lazy Excel builder both call
-        this with identical args, so the on-click Excel build reuses the render's fetch
-        (was a full DB re-read → ~600-800ms per download) and repeat tab renders are warm.
-
-        Returns:
-            {
-                "years": [2020, 2021, ...],
-                "period_dates": {2020: date, ...},
-                "business_segments": {
-                    "Revenues": {"North America": {2020: 236282.0, ...}, ...},
-                    "Operating Profit Before Tax": {...},
-                    "Assets": {...},
-                    "Depreciation & Amortization": {...},
-                    "Capital Expenditure": {...},
-                },
-                "geo_segments": {
-                    "Revenues": {"United States": {2020: 263520.0, ...}, ...},
-                },
-                "source": "db" | "edgartools",
-            }
-        Values are in Millions (raw XBRL dollars / 1_000_000).
-        """
-        # Quarterly path — DB only, no edgartools fallback
-        if period_type.lower() == "quarterly":
-            result = SegmentDataRepository._build_segment_tables_quarterly(ticker, start_date, end_date, data_version)
-            if result is not None:
-                return result
-            return {
-                "years": [], "period_dates": {},
-                "business_segments": {}, "geo_segments": {},
-                "revenue_totals": {}, "source": "none",
-            }
-
-        # Annual: Tier 1 — DB
-        result = SegmentDataRepository._build_segment_tables_from_db(ticker, start_date, end_date, data_version)
-        if result is not None:
-            return result
-
-        # Annual: Tier 2 — straight from EDGAR, through the same builder
-        edgar_result = SegmentDataRepository._fetch_from_edgartools(ticker)
-        if edgar_result:
-            return SegmentDataRepository._within_dates(edgar_result, start_date, end_date)
-
-        # Nothing found
-        return {
-            "years": [],
-            "period_dates": {},
-            "business_segments": {},
-            "geo_segments": {},
-            "source": "none",
-        }
 
 
 # =============================================================================
@@ -13498,16 +13257,7 @@ def _build_geo_segment_members(ticker: str) -> List[str]:
     and de-duplicated case-insensitively because filings drift between spellings
     of one member ("Rest of World" / "Rest of world" — LULU).
     """
-    from datetime import date as _d
-    res = SegmentDataRepository._build_segment_tables_from_db(
-        ticker, _d(1990, 1, 1), _d(2100, 12, 31))
-    if not res:
-        # Same tiering as get_segment_data: tickers with no DB segment rows
-        # (SKX, TSCO) render the Segments tab from edgartools, so mirror that.
-        try:
-            res = SegmentDataRepository._fetch_from_edgartools(ticker)
-        except Exception:
-            res = None
+    res = SegmentDataRepository.full_segment_tables(ticker, "annual", fresh=True)
     if not res:
         return []
     geo = res.get("geo_segments") or {}
@@ -15776,7 +15526,6 @@ def warmup_ec_caches() -> None:
 
 # In-memory caches in front of the persisted per-company results (utils/persist.py).
 bind_ram_clear("key_stats", lambda: KeyStatsRepository.get_key_stats_data.clear())
-bind_ram_clear("segment_tables", lambda: SegmentDataRepository.get_segment_data.clear())
 bind_ram_clear("price_history", lambda: StockQuoteRepository.get_price_history.clear())
 bind_ram_clear("latest_quote", lambda: StockQuoteRepository.get_latest_quote.clear())
 bind_ram_clear("shares_with_price", lambda: StockQuoteRepository.get_shares_with_price.clear())
@@ -15830,10 +15579,7 @@ bind_ram_clear("mf_q_date_range", lambda: ModelForecastsRepository.get_quarterly
 bind_ram_clear("ratios_date_range", lambda: RatiosRepository.get_date_range.clear())
 bind_ram_clear("ratios_dates", lambda: RatiosRepository.get_available_dates.clear())
 bind_ram_clear("filing_header", lambda: FilingMetricRepository.get_header_metadata.clear())
-bind_ram_clear("segment_has_quarterly", lambda: SegmentDataRepository.has_quarterly_segment_data.clear())
 bind_ram_clear("ratings_rows", lambda: RatingsDataRepository._fetch_all_rows.clear())
-bind_ram_clear("segment_rows", lambda: SegmentDataRepository._fetch_all_db_rows.clear())
-bind_ram_clear("segment_rows_q", lambda: SegmentDataRepository._fetch_all_db_rows_quarterly.clear())
 bind_ram_clear("exec_compensation", lambda: ExecutiveCompensationRepository.get_sec_latest_compensation.clear())
 bind_ram_clear("segment_intl_count", lambda: SegmentDataRepository._international_geo_member_count.clear())
 bind_ram_clear("segment_annual_revenue", lambda: SegmentDataRepository._annual_revenue_rows.clear())

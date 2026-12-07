@@ -742,6 +742,34 @@ def render_cash_flow(ticker: str, start_date: date, end_date: date, conversion_r
         st.error("Something went wrong. Please try again.")
 
 
+def render_segment_pending(ticker: str) -> None:
+    """A company with no stored Segments tables yet (its first view, e.g. seconds
+    after its data arrived): it is built in the background, first in line, and
+    this checks the store every 1.5 s (memory, no database), rerunning the page
+    once the tables land. Stops polling after 60 s or a failed build."""
+    import time as _time
+    from data import segment_store
+    key = f"_seg_wait_{ticker}"
+    since = st.session_state.setdefault(key, _time.time())
+    polling = _time.time() - since < 60
+
+    @st.fragment(run_every=(1.5 if polling else None))
+    def _wait():
+        state = segment_store.status(ticker)
+        if state == "ready":
+            st.session_state.pop(key, None)
+            st.rerun(scope="app")
+        if polling and (state == "failed" or _time.time() - since >= 60):
+            st.session_state[key] = 0.0          # stop polling: one rerun re-arms without it
+            st.rerun(scope="app")
+        if polling:
+            st.info(f"Preparing segment data for {ticker} — this takes a few seconds.")
+        else:
+            st.info("Segment data for this company is not ready yet. Please check back shortly.")
+
+    _wait()
+
+
 def render_segment_data(ticker: str, start_date: date, end_date: date, conversion_rate: float, reported_currency: str, sort_ascending: bool = True, historical_rate_map: dict = None, units_scale: float = 1.0, units_label: str = "Millions", period_type: str = "annual", fiscal_year_end: str = None):
     """Render CapIQ-style Business Segments + Geographic Segments tables.
 
@@ -753,7 +781,11 @@ def render_segment_data(ticker: str, start_date: date, end_date: date, conversio
 
     # Session-state short-circuit — reuse cached HTML when inputs unchanged
     _conv_mode = st.session_state.get('conversion_mode', 'spot')
-    _seg_cache_key = f"_seg_html_{ticker}_{start_date}_{end_date}_{period_type}_{sort_ascending}_{conversion_rate:.6f}_{units_scale}_{_conv_mode}_{fiscal_year_end}"
+    # The stored tables' build time is in the key: a rebuild (new filing rows)
+    # shows on the next rerun instead of this session's older HTML.
+    from data import segment_store
+    _seg_built = (segment_store.read(ticker) or {}).get("built")
+    _seg_cache_key = f"_seg_html_{ticker}_{start_date}_{end_date}_{period_type}_{sort_ascending}_{conversion_rate:.6f}_{units_scale}_{_conv_mode}_{fiscal_year_end}_{_seg_built}"
     _cached_html = st.session_state.get(_seg_cache_key)
     if _cached_html is not None:
         st.html(_cached_html)
@@ -3023,7 +3055,10 @@ def render_page():
 
     _t_filter_start = _time.perf_counter()
     if not min_date or not max_date:
-        if selected_tab != "company_profile":  # Only show message if it's a financial tab
+        from data import segment_store
+        if selected_tab == "segment_data" and segment_store.read(selected_ticker) is None:
+            render_segment_pending(selected_ticker)
+        elif selected_tab != "company_profile":  # Only show message if it's a financial tab
             st.info("No extracted data available. Check official filings.")
     else:
         # Compute default start = last 5 years from max_date, clamped to min_date

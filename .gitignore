@@ -14,6 +14,10 @@ screenshots
 
 # Ignore the .env file which contains sensitive information such as database credentials and API keys.
 *.env
+# Every variant (.env2, .env.local, ...) and the App Service settings dump — `*.env`
+# did not match `.env2`, which is how live credentials reached the repo.
+.env*
+docs/envs
 config.toml
 .streamlit
 .streamlit/config.toml
@@ -43,6 +47,7 @@ scripts/*
 !scripts/ec_cold_e2e.py
 !scripts/ec_ngram_corpus_probe.py
 !scripts/people_quality_sweep.py
+!scripts/predeploy_check.sh
 docs/*
 *.png
 # EDGAR store-totals disk cache (rebuilt on demand, 24h TTL)

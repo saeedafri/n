@@ -302,9 +302,8 @@ if not id_token_hint:
         # Try to get session_id from auth_session cookie (slim format)
         _raw_slim = st.context.cookies.get("auth_session") or ""
         if _raw_slim:
-            _decoded_slim = urllib.parse.unquote(_raw_slim)
-            _slim_data = _json.loads(_decoded_slim) if isinstance(_decoded_slim, str) else _decoded_slim
-            _slim_session_id = (_slim_data or {}).get("session_id", "") if isinstance(_slim_data, dict) else ""
+            from core.auth_manager import read_session_cookie
+            _slim_session_id = (read_session_cookie(_raw_slim) or {}).get("session_id", "")
         if not _slim_session_id:
             _slim_session_id = (st.session_state.get("auth_data") or {}).get("session_id", "")
     except Exception:

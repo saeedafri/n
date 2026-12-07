@@ -549,6 +549,10 @@ def _background_warmup_thread():
         # own thread, or it waits minutes behind the calendar and Key Devs warms.
         threading.Thread(target=_warm_store_locations_screening, daemon=True,
                          name="warm-store-locations").start()
+        # ECB FX file: a ~2 s download after a deploy with an empty cache dir, so the
+        # first currency conversion is not the one that waits for it.
+        from data.ecb_fx import read_rates
+        threading.Thread(target=read_rates, daemon=True, name="warm-ecb-fx").start()
         from datetime import date, timedelta
 
         # ── Track 0: Calendar warmup (RUNS FIRST — it's the slowest page and the
@@ -647,13 +651,8 @@ def _background_warmup_thread():
         # landing ticker, so warming its two heaviest fetches makes the common
         # market_data landing fast; other tickers still warm lazily on first view.
         try:
-            from data.repository import SegmentDataRepository, RatingsDataRepository
-            try:
-                # Segment tab: AMZN is the default landing ticker (has segments).
-                # Underlies get_date_range / get_available_dates / get_segment_data.
-                SegmentDataRepository._fetch_all_db_rows("AMZN")
-            except Exception:
-                pass
+            from data.repository import RatingsDataRepository
+            # Segment tab: prebuilt by data/segment_store.py (AMZN first).
             try:
                 # Ratings tab: warm a flagship RETAILER that has credit ratings
                 # (AMZN has none — ratings are retailer-only). M (Macy's) hit ~10s
@@ -775,23 +774,13 @@ def _background_warmup_thread():
         except Exception as e:
             log_error(f"[CACHE_WARM_BG] Buffer-pool warmup error: {e}")
 
-        # ── Track 2b: Segment rows for every company, on disk ─────────────────
-        # Track 1c warms AMZN only; every other ticker's first Segment view built
-        # its rows live (STG 03-Oct: ADT 7.8s, M 12s fetch). One sequential pass
-        # writes the missing ones to the persistent cache dir and keeps nothing
-        # in RAM; later boots find them on disk and skip them.
+        # ── Track 2b: Segments tab — data/segment_store.py prebuilds every company
+        # in its own thread, changed ones only (also started from main.py; once).
         try:
-            from data.repository import CompanyRepository, SegmentDataRepository
-            from utils.server_logger import log_timing as _seg_log
-            _seg_t0 = time.time()
-            _seg_tickers = sorted({str(r.get("ticker") or "").upper()
-                                   for r in (CompanyRepository.get_companies_rows() or [])
-                                   if r.get("ticker")})
-            _seg_built = SegmentDataRepository.build_segment_rows_on_disk(_seg_tickers)
-            _seg_log("SEGMENT_ROWS_DISK_WARM", (time.time() - _seg_t0) * 1000,
-                     details=f"built={_seg_built} tickers={len(_seg_tickers)}")
+            from data import segment_store
+            segment_store.start()
         except Exception as e:
-            log_error(f"[CACHE_WARM_BG] Segment rows warmup error: {e}")
+            log_error(f"[CACHE_WARM_BG] Segment store start error: {e}")
 
         # ── Track 3: Additional Data (ratings) full-universe warm sweep ───────
         # STG evidence (15-Jul): the first open of the Additional Data tab per

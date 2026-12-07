@@ -34,29 +34,26 @@ from utils.server_logger import (
 )
 from utils.media_url import lazy_download_button
 from core.auth_manager import require_auth, get_current_user
-from core.access_control import UserRolesManager
 
 new_rerun_id("logs")
 
 # ---------------------------------------------------
-# ADMIN ALLOWLIST ACCESS GATE (stealth page — not public)
+# OWNER-ONLY GATE — fails closed.
+# This page runs shell commands, so exactly one signed-in account may open it
+# (LOGS_OWNER_EMAIL, default the platform owner). No user, an unknown user, an
+# admin role, or any error → the page stays disabled. Identity comes from the
+# HMAC-signed session cookie (core/session_token.py), so it cannot be forged.
 # ---------------------------------------------------
-_ADMIN_EMAILS = {
-    "mohdsaeedafri@coresight.com",
-    "philipmoore@coresight.com",
-    "shashankgupta@coresight.com",
-}
+_LOGS_OWNER_EMAIL = os.getenv("LOGS_OWNER_EMAIL", "mohdsaeedafri@coresight.com").strip().lower()
+require_auth(page="logs")
 try:
-  if os.getenv("ENFORCE_PAGE_AUTH", "0").strip() == "1":
-    # require_auth(page="logs")
-  _current_user = (get_current_user() or "").strip().lower()
-  if _current_user and _current_user not in {e.lower() for e in _ADMIN_EMAILS}:
-    if not UserRolesManager.is_admin_or_super_user(_current_user):
-      st.error("Access Denied - This page is restricted to administrators.")
-      st.stop()
+    _logs_allowed = (get_current_user() or "").strip().lower() == _LOGS_OWNER_EMAIL
 except Exception as e:
     log_structured_error(e, page="logs", component="module_init", operation="ACCESS_GATE_CHECK")
-    st.error("Something went wrong. Please try again.")
+    _logs_allowed = False
+if not _logs_allowed:
+    log_timing("LOGS_ACCESS_DENIED", 0, f"user={get_current_user() or '-'}", level="WARNING")
+    st.error("This page is not available.")
     st.stop()
 
 # Hide sidebar on this page

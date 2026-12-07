@@ -7,6 +7,8 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "app"))
 
@@ -175,6 +177,28 @@ def test_snapshot_restore_is_verified_before_serving(monkeypatch, tmp_path):
         time.sleep(0.02)                                   # sweeps run in their own threads
     assert set(checked) == set(nm.TABLES)                  # every table checked first
     assert nm.ready("av") and nm.ready("tx")
+
+
+def test_failed_snapshot_leaves_no_temp_files(monkeypatch, tmp_path):
+    # A full disk mid-write left a working-file-sized .snap behind (6 GB on a laptop).
+    import os
+    import threading
+    import utils.materialize as mat
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(mat, "_cache_dir", lambda: str(home))
+    monkeypatch.setenv("NEWS_MIRROR_DIR", str(tmp_path / "local"))
+    monkeypatch.setattr(nm, "_LOCAL", threading.local())
+    nm._schema(nm._conn())
+
+    def full_disk(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(nm.shutil, "copyfileobj", full_disk)
+    with pytest.raises(OSError):
+        nm._write_snapshot()
+    assert not os.path.exists(nm._path() + ".snap")
+    assert not os.path.exists(nm._snapshot_path() + ".tmp")
+    assert not os.path.exists(nm._snapshot_path())
 
 
 def test_block_recopy_is_atomic_and_hot_check_finds_recent_edit(monkeypatch):

@@ -501,6 +501,8 @@ try:
                       | {_news_mirror.COMPANIES["source"]}, _news_mirror.sync)
         _news_mirror.start_background_copy()
         _start_freshness()   # persisted caches follow DB writes within ~15 s
+        from data import segment_store as _segment_store
+        _segment_store.start()   # Segments tab prebuilt per company, changed ones only
     except Exception:
         log_exception("ERROR starting freshness watcher")
     log_timing("MAIN_SCREENING_PREWARM_THREAD", (perf_counter() - _prewarm_start) * 1000)
@@ -882,6 +884,20 @@ if (_auth_ready_for_bg
         start_segment_cache_auto_refresh()
     except Exception:
         pass
+
+# =============================================================================
+# SIGN-IN GATE — every page except login/logout needs a signed-in user.
+# One check here, before any page code runs, instead of a require_auth() line per
+# page: 14 page files had theirs commented out, which left their data open to
+# anyone. require_auth() redirects to login and st.stop()s; the APP_ENV=LOCAL +
+# DEBUG bypass inside it keeps local testing working without a cookie.
+# The default page (login) has url_path "".
+# =============================================================================
+_PUBLIC_PAGES = {"", "login", "logout_bridge"}
+_gate_target = getattr(pg, "url_path", "") or ""
+if _gate_target not in _PUBLIC_PAGES:
+    from core.auth_manager import require_auth as _require_auth
+    _require_auth(page=_gate_target)
 
 # =============================================================================
 # STARTUP COMPLETE - RUN APP

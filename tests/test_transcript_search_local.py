@@ -134,3 +134,39 @@ def test_null_transcript_text_is_not_cached_as_complete_results(mirror, monkeypa
     monkeypatch.setattr(repo, "_news_run", lambda sql, params, key: [{"id": 520, "transcript_text": None}])
     with pytest.raises(RuntimeError, match="Transcript search is temporarily unavailable"):
         repo.EarningsCallRepository.search_transcripts_fulltext("inventory", ticker="ALL", limit=1)
+
+
+@pytest.fixture
+def phrase_mirror(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    nm._schema(conn)
+    texts = {1: "Our supply chain recovered.", 2: "Supply was short; the chain broke.",
+             3: "GLP-1 drugs lifted demand.", 4: "glp 1 is not the same", 5: "E-commerce grew",
+             6: "SUPPLY CHAIN costs fell", 7: "supply-chain risk"}
+    nm._insert(conn, "tx", [dict(id=i, ticker="M", year=2026, quarter="Q1", q=1, has_transcript=1,
+                                 transcript_text=t) for i, t in texts.items()])
+    conn.commit()
+    monkeypatch.setattr(nm, "_conn", lambda: conn)
+    monkeypatch.setattr(nm, "ready", lambda key: True)
+    monkeypatch.setattr(nm, "_VOCAB", {"terms": None})
+    monkeypatch.setattr(nm, "_LIKE_IDS", {})
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize("keyword,expected", [
+    ("supply chain", {1, 6}),        # case-insensitive; "supply-chain" and split words don't match
+    ("GLP-1", {3}),                  # punctuation is literal
+    ("e-commerce", {5}),
+    ("chain broke", {2}),
+    ("supply chainz", set()),
+])
+def test_phrases_are_answered_locally_and_exactly(phrase_mirror, keyword, expected):
+    """A phrase/punctuated keyword used to fall through to MySQL batches, which timed
+    out across all companies and failed the All Companies export."""
+    assert set(nm.transcript_like_ids(keyword)) == expected
+
+
+def test_non_ascii_phrase_is_left_to_mysql(phrase_mirror):
+    assert nm.transcript_like_ids("café latte") is None

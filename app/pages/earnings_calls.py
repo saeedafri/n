@@ -1738,15 +1738,16 @@ def _ec_excel_jobs_collect() -> None:
             fut = j.get("future")
             if fut is not None and fut.done():
                 try:
-                    data = fut.result() or b""
+                    data, truncated = fut.result() or (b"", False)
                 except Exception as exc:
                     log_structured_error(exc, page="earnings_calls",
                                          component="_ec_excel_jobs_collect", operation="collect_background_excel")
-                    data = b""
+                    data, truncated = b"", False
                 with _EC_EXCEL_JOBS_LOCK:
                     if k in _EC_EXCEL_JOBS:
                         if data:
                             _EC_EXCEL_JOBS[k]["bytes"] = data
+                            _EC_EXCEL_JOBS[k]["truncated"] = truncated
                         else:
                             _EC_EXCEL_JOBS[k]["error"] = True
 
@@ -1759,7 +1760,7 @@ def _build_cross_excel_job(
     watchlist_id: Optional[int],
     allowed_tickers: Optional[Tuple[str, ...]],
     ticker_display: Dict[str, str],
-) -> bytes:
+) -> Tuple[bytes, bool]:
     """Heavy export build run OFF the script thread — never touches st.session_state.
 
     Fetches all matching keyword windows and renders a CSV (SIP-style — the old
@@ -1769,7 +1770,7 @@ def _build_cross_excel_job(
     """
     try:
         _t0 = _time.perf_counter()
-        results = _compute_all_cross_search_results_for_excel(
+        results, truncated = _compute_all_cross_search_results_for_excel(
             keyword, company, year, quarter, watchlist_id, allowed_tickers,
         )
         _t1 = _time.perf_counter()
@@ -1783,10 +1784,13 @@ def _build_cross_excel_job(
             ),
             level="WARNING",
         )
-        return data
+        return data, truncated
     except Exception as e:
         log_structured_error(e, page="earnings_calls", component="_build_cross_excel_job", operation="background_export")
-        return b""
+        return b"", False
+
+
+EXPORT_ROW_CAP = 10000   # transcripts per CSV, newest first
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -1797,7 +1801,7 @@ def _get_all_cross_search_results_for_excel(
     quarter: str,
     watchlist_id: Optional[int] = None,
     allowed_tickers: Optional[Tuple[str, ...]] = None,
-) -> List[Dict]:
+) -> Tuple[List[Dict], bool]:
     """Cached wrapper around the export computation (foreground callers)."""
     return _compute_all_cross_search_results_for_excel(
         keyword, company, year, quarter, watchlist_id, allowed_tickers,
@@ -1811,8 +1815,9 @@ def _compute_all_cross_search_results_for_excel(
     quarter: str,
     watchlist_id: Optional[int] = None,
     allowed_tickers: Optional[Tuple[str, ...]] = None,
-) -> List[Dict]:
-    """Fetch every matching cross-transcript result for Excel export.
+) -> Tuple[List[Dict], bool]:
+    """Fetch every matching cross-transcript result for Excel export, and whether the
+    newest EXPORT_ROW_CAP matching transcripts left older ones out.
 
     NOT cached — safe to call from a background worker thread (no ScriptRunContext
     needed). The cached entry point above delegates here for foreground callers.
@@ -1823,7 +1828,7 @@ def _compute_all_cross_search_results_for_excel(
         year=year if str(year) != 'ALL' else None,
         quarter=quarter if quarter != 'ALL' else None,
         allowed_tickers=allowed_tickers if watchlist_id is not None else None,
-        limit=10000,
+        limit=EXPORT_ROW_CAP,
     )
     kw_lower = keyword.lower()
     results: List[Dict] = []
@@ -1859,7 +1864,7 @@ def _compute_all_cross_search_results_for_excel(
             }
         )
 
-    return results
+    return results, len(raw_rows) >= EXPORT_ROW_CAP
 
 
 def render_cross_search_panel(company: str, year: str, quarter: str) -> str:
@@ -2853,6 +2858,13 @@ def render_earnings_calls(active_ticker: str = None):
                                 width="stretch",
                                 button_type="primary",
                             )
+                            if _job.get("truncated"):
+                                st.markdown(
+                                    '<div class="transcript-search-count">'
+                                    f'CSV holds the newest {EXPORT_ROW_CAP:,} matching transcripts — '
+                                    'narrow by company, year or quarter for older ones.</div>',
+                                    unsafe_allow_html=True,
+                                )
                         elif _job.get("error"):
                             st.markdown(
                                 '<div class="transcript-search-count" style="color:#D62E2F;">'

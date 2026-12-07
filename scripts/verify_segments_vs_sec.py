@@ -278,7 +278,7 @@ def database_values(ticker):
     to tell a fact the database lacks from one the tab leaves out."""
     from data.repository import SegmentDataRepository as repo
     annual, quarterly = defaultdict(set), defaultdict(set)
-    for row in repo._fetch_all_db_rows(ticker):
+    for row in repo._query_all_db_rows(ticker):
         when = row.get("period_end") or row.get("period_instant")
         if when and row.get("numeric_value") is not None and not row.get("_is_ndim"):
             annual[fiscal_year(when)].add(round(row["numeric_value"] / 1e6, 1))

@@ -97,7 +97,7 @@ _DOC_RANK = {
 
 
 def _get_best_landing_doc_and_year(company: str) -> tuple:
-    """Return (doc_type, year) for the most recent 10-K or 10-Q filing.
+    """Return (doc_type, fiscal_year) for the most recent 10-K or 10-Q filing.
 
     Only considers annual and quarterly doc types (SEC: 10-K / 10-Q-Q*;
     non-SEC: annual-report / interim-report-Q*).  Among all candidates the
@@ -106,14 +106,13 @@ def _get_best_landing_doc_and_year(company: str) -> tuple:
     filings in older years.  Falls back to ("10-K", "") if no data is found.
     """
     try:
-        prefetch = _prefetch_ticker_filter_data(company)
-        ybd = prefetch["years_by_doc_type"] if prefetch else {}
+        index = _fiscal_year_index(company)
         best_doc, best_key = None, (-1, -1)
         for dt, rank in _DOC_RANK.items():
-            years = ybd.get(dt, [])
+            years = [fy for fy in index.get(dt, {}) if fy.isdigit()]
             if not years:
                 continue
-            top_year = int(years[0])  # already sorted descending
+            top_year = max(int(fy) for fy in years)
             key = (top_year, rank)
             if key > best_key:
                 best_key = key
@@ -127,7 +126,7 @@ def _get_best_landing_doc_and_year(company: str) -> tuple:
 
 
 def _get_available_doc_types_for_year(ticker: str, year: str):
-    """Doc types that have a filing in `year`, in the prefetch's canonical order.
+    """Doc types that have a filing in fiscal `year`, in the prefetch's canonical order.
 
     Powers the Year → Document-Type hierarchy: the Document Type dropdown lists
     ONLY the types present in the selected year (e.g. AMZN FY2026 → just
@@ -139,9 +138,9 @@ def _get_available_doc_types_for_year(ticker: str, year: str):
     prefetch = _prefetch_ticker_filter_data(ticker)
     if not prefetch:
         return [dt for dt in DOCUMENT_TYPES if dt not in _TRANSCRIPT_DOC_TYPES]
-    ybd = prefetch.get("years_by_doc_type", {})
+    index = _fiscal_year_index(ticker)
     in_year = [dt for dt in prefetch["doc_types"]
-               if dt not in _TRANSCRIPT_DOC_TYPES and year in ybd.get(dt, [])]
+               if dt not in _TRANSCRIPT_DOC_TYPES and year in index.get(dt, {})]
     if in_year:
         return in_year
     return [dt for dt in prefetch["doc_types"] if dt not in _TRANSCRIPT_DOC_TYPES]
@@ -181,18 +180,14 @@ def _on_company_change():
         log_structured_error(_exc, page="company_filings", component="_on_company_change", operation="GET_BEST_DOC")
         new_doc, new_year = "10-K", ""
 
-    # If the helper returned no year, fall back to the latest available year
-    # for that doc type so the year widget is never left empty.
+    # If the helper returned no year, fall back to the latest fiscal year for that
+    # doc type so the year widget is never left empty.
     if not new_year:
-        try:
-            new_years = _get_available_years_for_doc_type(new_company, new_doc)
-            new_year = new_years[0] if new_years else ""
-        except Exception as _exc:
-            log_structured_error(_exc, page="company_filings", component="_on_company_change", operation="GET_YEARS")
-            new_year = ""
+        new_year = resolve_link_year(_fiscal_year_index(new_company), new_doc)
+    new_bucket = _bucket_for(new_company, new_doc, new_year) or new_year
     # Reset filing unit for 8-K/6-K docs
     if new_doc in FILING_UNIT_DOC_TYPES:
-        filing_units = get_filing_units(new_company, new_year, new_doc, use_cache=False) if new_year else []
+        filing_units = get_filing_units(new_company, new_bucket, new_doc, use_cache=False) if new_bucket else []
         new_filing_unit = get_default_filing_unit(filing_units) if filing_units else ""
         new_filing_unit_display = len(filing_units) if filing_units else 1
     else:
@@ -200,7 +195,8 @@ def _on_company_change():
         new_filing_unit_display = 1
     st.session_state.cf_doc_type = new_doc
     st.session_state["cf_doc_type_select"] = new_doc
-    st.session_state.cf_year = new_year
+    st.session_state.cf_year = new_bucket
+    st.session_state.cf_fiscal_year = new_year
     st.session_state["cf_year_select"] = new_year
     st.session_state.cf_filing_unit = new_filing_unit
     st.session_state["cf_filing_unit_select"] = new_filing_unit_display
@@ -219,7 +215,8 @@ def _on_doc_type_change():
     """
     new_doc = st.session_state.get("cf_doc_type_select", "10-K")
     company = st.session_state.get("cf_company_select") or st.session_state.get("cf_company", "")
-    cur_year = st.session_state.get("cf_year_select", "") or st.session_state.get("cf_year", "")
+    fiscal_year = st.session_state.get("cf_year_select", "") or st.session_state.get("cf_fiscal_year", "")
+    cur_year = _bucket_for(company, new_doc, fiscal_year) or fiscal_year
 
     # Clear filing units cache when doc type changes
     try:
@@ -237,6 +234,7 @@ def _on_doc_type_change():
         new_filing_unit = ""
         new_filing_unit_display = 1
     st.session_state.cf_doc_type = new_doc
+    st.session_state.cf_year = cur_year
     st.session_state.cf_filing_unit = new_filing_unit
     st.session_state["cf_filing_unit_select"] = new_filing_unit_display
     # Clear search
@@ -252,7 +250,9 @@ def _on_year_change():
     unit. 'Latest year → latest document' is the invariant the page keeps.
     """
     company = st.session_state.get("cf_company_select") or st.session_state.get("cf_company", "")
-    new_year = st.session_state.get("cf_year_select", "")
+    new_year = st.session_state.get("cf_year_select", "")   # fiscal year
+    log_info(f"[PAGE_FILINGS_SEL] on_year_change company={company} fiscal_year={new_year} "
+             f"prev={st.session_state.get('cf_fiscal_year', '')}")
 
     # Clear filing units cache to force fresh lookup for new year
     try:
@@ -267,18 +267,20 @@ def _on_year_change():
         new_doc = st.session_state.get("cf_doc_type_select", "10-K")
     st.session_state.cf_doc_type = new_doc
     st.session_state["cf_doc_type_select"] = new_doc
+    new_bucket = _bucket_for(company, new_doc, new_year) or new_year
 
     # For 8-K/6-K, update filing units when year changes; other docs have none.
-    if new_doc in FILING_UNIT_DOC_TYPES and new_year:
-        filing_units = get_filing_units(company, new_year, new_doc, use_cache=False)
+    if new_doc in FILING_UNIT_DOC_TYPES and new_bucket:
+        filing_units = get_filing_units(company, new_bucket, new_doc, use_cache=False)
         st.session_state.cf_filing_unit = get_default_filing_unit(filing_units) if filing_units else ""
         st.session_state["cf_filing_unit_select"] = len(filing_units) if filing_units else 1
     else:
         st.session_state.cf_filing_unit = ""
         st.session_state["cf_filing_unit_select"] = 1
 
-    # Update the year in session state to ensure consistency
-    st.session_state.cf_year = new_year
+    # cf_year is the storage bucket the blob loader reads; the widget holds the fiscal year.
+    st.session_state.cf_year = new_bucket
+    st.session_state.cf_fiscal_year = new_year
 
     # Clear search
     st.session_state.cf_search = ""
@@ -324,7 +326,7 @@ def _on_filing_unit_change():
 
 import time as _perf_time
 from functools import wraps
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 # Global timing storage for analysis
 if '_TIMING_DATA' not in st.session_state:
@@ -1969,18 +1971,6 @@ def _load_companies_from_db():
         fallback.sort(key=lambda x: x[1].lower())
         return fallback
 
-@st.cache_data(ttl=21600, show_spinner=False)
-def _get_available_years_from_db(ticker: str):
-    """Get available fiscal years for a ticker — derived from prefetch cache."""
-    _func_start = _perf_time.time()
-    prefetch = _prefetch_ticker_filter_data(ticker)
-    if prefetch:
-        result = prefetch["all_years"]
-
-        return result
-
-    return sorted(get_filings_data().get(ticker, {}).keys(), reverse=True)
-
 _TRANSCRIPT_DOC_TYPES = frozenset({
     'transcript', 'transcript-Q1', 'transcript-Q2',
     'transcript-Q3', 'transcript-Q4', 'transcript-unknown',
@@ -2160,30 +2150,89 @@ def _prefetch_ticker_filter_data(ticker: str):
 
 
 
-def _get_available_years_for_doc_type(ticker: str, doc_type: str):
-    """Get available fiscal years for a ticker + doc_type — derived from prefetch cache."""
-    _func_start = _perf_time.time()
-    prefetch = _prefetch_ticker_filter_data(ticker)
-    if prefetch:
-        result = prefetch["years_by_doc_type"].get(doc_type, [])
+def fiscal_year_index(years_by_doc_type: dict, fiscal_label_by_year: dict) -> dict:
+    """{doc_type: {fiscal_year: storage_bucket}} — the page's one year model.
 
-        return result
-    return []
+    The Year dropdown lists fiscal years (what the header and the PDF name show); the
+    storage bucket (blob folder) is looked up here, never shown. They differ because
+    `coreiq_filing_metrics_v5.storage_year` was written as the filing year in some runs
+    and the fiscal year in others (AMZN FY2025 10-K -> bucket 2026, Macy's FY2024
+    10-K -> bucket 2025).
 
-
-def _fiscal_label_for(ticker: str, doc_type: str, bucket_year) -> str:
-    """Map a physical bucket (storage) year to the filing's OWN fiscal year for DISPLAY.
-
-    The dropdown/plumbing carry the bucket year (so blob loading is unchanged); this
-    converts it to the DEI-declared fiscal year purely for what the user sees. Falls
-    back to the bucket year when no fiscal label is known (e.g. 8-K, non-SEC, no DEI).
+    A fiscal year must point at ONE bucket per doc type. In 130 of 28,739 (doc type,
+    bucket) pairs two buckets record the same fiscal year (STG, 2026-12-06):
+      * the bucket whose folder year IS that fiscal year keeps it (blob folders and the
+        later backfill are fiscal), else the one matching the doc type's usual
+        bucket->fiscal offset, else the newest;
+      * every other claimant moves to its bucket + that offset, then to its own bucket
+        year, whichever no other bucket holds (CRM 10-K filed 2026 -> FY2026, ABG 10-K
+        filed 2023 -> FY2022);
+      * a claimant with neither free is a same-year duplicate or a mislabelled filing
+        and is left out (78 on STG, listed in the 2026-12-06 filings year-model spec).
     """
-    if bucket_year in (None, ""):
+    index = {}
+    for doc_type, buckets in years_by_doc_type.items():
+        labels = fiscal_label_by_year.get(doc_type) or {}
+        claims = {}
+        for bucket in sorted((str(b) for b in buckets), reverse=True):
+            claims.setdefault(str(labels.get(bucket) or bucket), []).append(bucket)
+        offsets = Counter(int(fy) - int(b) for fy, bs in claims.items() for b in bs
+                          if fy.isdigit() and b.isdigit())
+        shift = offsets.most_common(1)[0][0] if offsets else 0
+        by_year, others = {}, []
+        for fy, bs in claims.items():
+            keeper = fy if fy in bs else next(
+                (b for b in bs if fy.isdigit() and b.isdigit() and int(fy) - int(b) == shift), bs[0])
+            by_year[fy] = keeper
+            others += [b for b in bs if b != keeper]
+        for bucket in others:
+            for fy in ([str(int(bucket) + shift)] if bucket.isdigit() else []) + [bucket]:
+                if fy not in by_year:
+                    by_year[fy] = bucket
+                    break
+        index[doc_type] = by_year
+    return index
+
+
+def resolve_link_year(index: dict, doc_type: str, year: str = "", year_is_bucket: bool = False) -> str:
+    """The fiscal year a deep link to `doc_type` opens (`index` = fiscal_year_index()).
+
+    Rules — the requested doc type always wins, and the year is chosen to fit it:
+      * no year              -> the newest fiscal year that has `doc_type`
+      * year (fiscal, as the user reads it on the page) -> that year
+      * year_is_bucket=True  -> the fiscal year stored in that bucket (accession links)
+      * old bucket-style link whose year is not a fiscal year of `doc_type` -> that bucket's
+      * nothing matches      -> the newest fiscal year for `doc_type`
+    Returns "" when the company has never filed `doc_type`.
+    """
+    by_year = index.get(doc_type) or {}
+    if not by_year:
         return ""
-    prefetch = _prefetch_ticker_filter_data(ticker)
-    if prefetch:
-        return prefetch.get("fiscal_label_by_year", {}).get(doc_type, {}).get(str(bucket_year), str(bucket_year))
-    return str(bucket_year)
+    newest = max(by_year, key=lambda fy: int(fy) if fy.isdigit() else -1)
+    year = str(year or "").strip()
+    in_bucket = [fy for fy, bucket in by_year.items() if bucket == year]
+    if year_is_bucket and in_bucket:
+        return in_bucket[0]
+    if year in by_year:
+        return year
+    return in_bucket[0] if in_bucket else newest
+
+
+def _fiscal_year_index(ticker: str) -> dict:
+    """fiscal_year_index() for one company (filings only, no transcripts)."""
+    prefetch = _prefetch_ticker_filter_data(ticker) or {}
+    years = {dt: ys for dt, ys in (prefetch.get("years_by_doc_type") or {}).items()
+             if dt not in _TRANSCRIPT_DOC_TYPES}
+    return fiscal_year_index(years, prefetch.get("fiscal_label_by_year") or {})
+
+
+def _sorted_years(years) -> List[str]:
+    return sorted(years, key=lambda fy: int(fy) if str(fy).isdigit() else -1, reverse=True)
+
+
+def _bucket_for(ticker: str, doc_type: str, fiscal_year: str) -> str:
+    """Storage bucket (blob folder) holding `doc_type` for `fiscal_year`; "" if none."""
+    return _fiscal_year_index(ticker).get(doc_type, {}).get(str(fiscal_year), "")
 
 
 # Module-level cache variable - populated lazily on first use
@@ -2236,10 +2285,8 @@ def _render_filing_header_html(
     filing_date = _format_header_date((metadata or {}).get("filing_date"))
     fiscal_period_label = (metadata or {}).get("fiscal_period_label") or ""
 
-    # Show the filing's OWN fiscal year (DEI), not the physical storage bucket.
-    display_year = _fiscal_label_for(ticker, doc_type, year) or str(year)
-
-    meta_parts = [str(display_year), period_display]
+    # `year` is the fiscal year from the Year dropdown, never the storage bucket.
+    meta_parts = [str(year), period_display]
     if filing_date:
         meta_parts.append(filing_date)
     if fiscal_period_label:
@@ -3330,6 +3377,9 @@ def main():
             _found = None
         if _found:
             _url_year, _url_filing_unit = str(_found[0]), _found[1]
+    # An accession resolves to a storage bucket; a typed/linked `year=` is the fiscal
+    # year the user reads in the Year dropdown (see resolve_link_year).
+    _url_year_is_bucket = bool(_url_accession and _url_filing_unit)
     _active_ticker = st.session_state.get("active_ticker", "")
 
 
@@ -3369,50 +3419,58 @@ def main():
     if st.session_state.cf_company not in available_tickers:
         st.session_state.cf_company = available_tickers[0] if available_tickers else DEFAULT_FALLBACK_TICKER
 
-    # Apply deep-link doc_type param (e.g. from Key Developments source_ref link)
+    # Apply deep-link params (e.g. a Key Developments source_ref link). The Year widget
+    # holds the FISCAL year; cf_year is the storage bucket looked up from it.
     _valid_doc_types = (set(DOCUMENT_TYPES) if DOCUMENT_TYPES else {"10-K"}) | set(FILING_UNIT_DOC_TYPES)
-    if _url_doc_type and _url_doc_type in _valid_doc_types:
-        st.session_state.cf_doc_type = _url_doc_type
-        # The widget keeps its own key, so a deep link must set it — but only
-        # once per link: the params stay in the URL, and re-applying them on
-        # every rerun would snap the user's own choice back to the linked doc.
-        _link = (_url_ticker, _url_doc_type, _url_year, _url_filing_unit)
-        if st.session_state.get("_cf_applied_link") != _link:
-            st.session_state["_cf_applied_link"] = _link
-            st.session_state["cf_doc_type_select"] = _url_doc_type
-            if _url_year:
-                st.session_state["cf_year_select"] = _url_year
+    _url_doc_ok = bool(_url_doc_type and _url_doc_type in _valid_doc_types)
+    _has_link = _url_doc_ok or bool(_url_year)
+    _year_index = _fiscal_year_index(st.session_state.cf_company)
+    # The widgets keep their own keys, so a deep link must set them — but only until
+    # the page has DRAWN them once: the params stay in the URL, and re-applying them on
+    # every rerun would snap the user's own choice back. "Applied" is recorded after
+    # the Year/Document dropdowns render (below), NOT here: a run interrupted by an
+    # early rerun (cookie-fallback reply, component message) never draws the dropdowns,
+    # Streamlit drops their undrawn widget state, and a link already marked applied was
+    # never re-applied — 4 of 10 cold deep links opened the wrong document.
+    _link = (_url_ticker, _url_doc_type, _url_year, _url_filing_unit)
+    if _has_link and st.session_state.get("_cf_applied_link") != _link:
+        if _url_doc_ok:
+            st.session_state.cf_doc_type = _url_doc_type
+            _link_year = resolve_link_year(_year_index, _url_doc_type, _url_year,
+                                           year_is_bucket=_url_year_is_bucket)
+            if _link_year:
+                st.session_state["cf_doc_type_select"] = _url_doc_type
+                st.session_state["cf_year_select"] = _link_year
+                st.session_state.cf_fiscal_year = _link_year
+            else:
+                st.session_state["_cf_link_notice"] = (
+                    f"No {_url_doc_type} is on file for {st.session_state.cf_company}; "
+                    f"showing the latest filing instead.")
             if _url_filing_unit:
                 st.session_state["_cf_url_filing_unit"] = _url_filing_unit
-    elif 'cf_doc_type' not in st.session_state:
+        elif any(_url_year in years for years in _year_index.values()):
+            # Year only: that fiscal year, opened on its latest document.
+            _link_doc = _get_best_doc_for_year(st.session_state.cf_company, _url_year)
+            st.session_state.cf_doc_type = _link_doc
+            st.session_state["cf_doc_type_select"] = _link_doc
+            st.session_state["cf_year_select"] = _url_year
+            st.session_state.cf_fiscal_year = _url_year
+
+    if 'cf_doc_type' not in st.session_state:
         # Land on the most recent 10-K or 10-Q (SEC or non-SEC equivalent)
         # rather than always defaulting to 10-K regardless of what is newest.
-        try:
-            _best_doc, _best_year = _get_best_landing_doc_and_year(st.session_state.cf_company)
-        except Exception:
-            _best_doc, _best_year = DOCUMENT_TYPES[0] if DOCUMENT_TYPES else "10-K", ""
+        _best_doc, _best_year = _get_best_landing_doc_and_year(st.session_state.cf_company)
         st.session_state.cf_doc_type = _best_doc
-
-    # Apply deep-link year param
-    if _url_year and _url_year.isdigit() and len(_url_year) == 4:
-        st.session_state.cf_year = _url_year
-    elif 'cf_year' not in st.session_state:
-        _year_fetch_start = _perf_time.time()
-        _best_year = ""
-        # Re-use the year already found by the landing-doc picker when available.
-        if 'cf_doc_type' in st.session_state and not _url_doc_type:
-            try:
-                _landing_years = _get_available_years_for_doc_type(
-                    st.session_state.cf_company, st.session_state.cf_doc_type
-                )
-                _best_year = _landing_years[0] if _landing_years else ""
-            except Exception:
-                _best_year = ""
-        if not _best_year:
-            company_years = _get_available_years_from_db(st.session_state.cf_company)
-            _best_year = company_years[0] if company_years else "2025"
-        st.session_state.cf_year = _best_year
-        _year_fetch_elapsed = _perf_time.time() - _year_fetch_start
+        if _best_year and not st.session_state.get("cf_fiscal_year"):
+            st.session_state.cf_fiscal_year = _best_year
+    if not st.session_state.get("cf_fiscal_year"):
+        st.session_state.cf_fiscal_year = (
+            resolve_link_year(_year_index, st.session_state.cf_doc_type)
+            or next(iter(_sorted_years({fy for years in _year_index.values() for fy in years})), "2025"))
+    if 'cf_year' not in st.session_state:
+        st.session_state.cf_year = (_bucket_for(st.session_state.cf_company, st.session_state.cf_doc_type,
+                                                st.session_state.cf_fiscal_year)
+                                    or st.session_state.cf_fiscal_year)
 
     if 'cf_filing_unit' not in st.session_state:
         # Initialize filing unit for 8-K/6-K docs
@@ -3473,7 +3531,10 @@ def main():
             company = st.selectbox(
                 "Company",
                 options=_company_options,
-                format_func=lambda x: next((c[1] for c in _companies_list if c[0] == x), x),
+                # Dict lookup: the old per-option list scan was O(n^2) over ~860 companies
+                # on every rerun. Labels "Name (TICKER)" are unique, so the stored label
+                # always maps back to the same ticker.
+                format_func=lambda x, labels=dict(_companies_list): labels.get(x, x),
                 index=_company_index,
                 key="cf_company_select",
                 on_change=_on_company_change,
@@ -3496,14 +3557,16 @@ def main():
         # the company has ever filed. The Year widget renders later (its column
         # depends on whether the 8-K/6-K filing-unit box shows), but its selected
         # value is read here from session_state so it can scope the doc list.
-        _pf = _prefetch_ticker_filter_data(company)
-        available_years = (_pf["all_years"] if _pf and _pf.get("all_years") else None) or ["2025"]
+        # Year values are FISCAL years (what the header and PDF name show); the storage
+        # bucket each (doc type, fiscal year) lives in is looked up, never shown.
+        _year_index = _fiscal_year_index(company)
+        available_years = _sorted_years({fy for years in _year_index.values() for fy in years}) or ["2025"]
         _cur_year = st.session_state.get("cf_year_select")
         if _cur_year not in available_years:
-            _cur_year = (st.session_state.cf_year
-                         if st.session_state.cf_year in available_years else available_years[0])
+            _cur_year = (st.session_state.get("cf_fiscal_year")
+                         if st.session_state.get("cf_fiscal_year") in available_years else available_years[0])
             st.session_state["cf_year_select"] = _cur_year
-        st.session_state.cf_year = _cur_year
+        st.session_state.cf_fiscal_year = _cur_year
 
         available_doc_types = _get_available_doc_types_for_year(company, _cur_year) or DOCUMENT_TYPES
         _db_fetch_elapsed = _perf_time.time() - _db_fetch_start
@@ -3528,6 +3591,9 @@ def main():
                 key="cf_doc_type_select",
                 on_change=_on_doc_type_change,
             )
+        # Storage bucket for (doc type, fiscal year): what the blob loader, filing units,
+        # search and header metadata read.
+        st.session_state.cf_year = _year_index.get(doc_type, {}).get(_cur_year) or _cur_year
         _dd2_render_elapsed = _perf_time.time() - _dropdown_render_start
         _dd2_total_elapsed = _perf_time.time() - _dd2_start
 
@@ -3600,13 +3666,20 @@ def main():
 
         _dropdown_render_start = _perf_time.time()
         with f2:
-            year = st.selectbox(
+            fiscal_year = st.selectbox(
                 "Year",
                 options=available_years,
                 key="cf_year_select",
                 on_change=_on_year_change,
-                format_func=lambda y: _fiscal_label_for(company, doc_type, y),
+                # Never add a format_func: Streamlit 1.55 stores a selectbox value as its
+                # LABEL, so labels that depend on another widget (the old bucket->fiscal
+                # relabel gave AMZN two "2025" options) map back to the wrong option on
+                # the next rerun and fire _on_year_change with no click. The values ARE
+                # the fiscal years, unique and shown as-is.
             )
+        year = st.session_state.cf_year   # storage bucket, internal only
+        if _has_link:
+            st.session_state["_cf_applied_link"] = _link
         _dd3_render_elapsed = _perf_time.time() - _dropdown_render_start
         _dd3_total_elapsed = _perf_time.time() - _dd3_start
 
@@ -3616,6 +3689,9 @@ def main():
         st.session_state._TIMING_DATA['dropdown_load_times'][f'{company}_years_docs'] = _total_dropdown_db_time
 
     _step9_elapsed = _perf_time.time() - _step9_start
+    _link_notice = st.session_state.pop("_cf_link_notice", "")
+    if _link_notice:
+        st.info(_link_notice)
 
 
     # ═══════════════════════════════════════════════════════════════════════
@@ -4137,7 +4213,7 @@ def main():
                     header_html = _render_filing_header_html(
                         company_name=company_name,
                         ticker=company,
-                        year=year,
+                        year=fiscal_year,
                         doc_type=doc_type,
                         filing_unit=filing_unit,
                         metadata=_header_metadata,
@@ -4162,7 +4238,7 @@ def main():
                         st.session_state[pdf_ready_key] = False
                         _render_filing_download_button(
                             _pdf_data,
-                            f"{company}_{year}_{doc_type}.pdf",
+                            f"{company}_{fiscal_year}_{doc_type}.pdf",
                             auto_click=True,
                         )
 
@@ -4206,7 +4282,7 @@ def main():
                                         pdf_bytes = _gen_pdf(
                                             company_name=company_name,
                                             ticker=company,
-                                            year=str(year),
+                                            year=str(fiscal_year),
                                             doc_type=doc_type,
                                             quarter="Annual",
                                             html_content=html_content,
@@ -4262,7 +4338,7 @@ def main():
                     company_name=company_name,
                     ticker=company,
                     document_type=doc_type,
-                    year=year,
+                    year=fiscal_year,
                     quarter="Annual",
                     content=""
                 )

@@ -725,6 +725,7 @@ _YF_QUERY = """
     ) _ranked ON _ranked.id = o.id AND _ranked._rn = 1
 """
 
+# Fallback when the ECB file (data/ecb_fx.py) is unavailable.
 # Year-end USD rate per currency: ~20 years x 10 currencies = ~200 rows, so the
 # window runs server-side instead of shipping 30k daily rows (cost here is rows
 # fetched, not bytes). Units of to_currency per 1 USD.
@@ -838,7 +839,7 @@ def _sec_records(rows: List[Dict[str, Any]], company_words: Optional[Dict[str, s
 
 def _usd_rate(fx: Dict[str, Dict[int, float]], currency: str, year: Optional[int]) -> Optional[float]:
     """Units of `currency` per 1 USD at the end of `year` (latest year on file
-    at or before it). None when the currency has no rate on file (MYR, SGD)."""
+    at or before it). None when the currency has no rate on file."""
     if currency == "USD":
         return 1.0
     by_year = fx.get(currency) or {}
@@ -1521,9 +1522,10 @@ def _build_people_universe() -> pd.DataFrame:
                              operation="fetch_yf_officers")
         yf_rows = []
 
-    fx: Dict[str, Dict[int, float]] = {}
+    from data import ecb_fx
+    fx: Dict[str, Dict[int, float]] = ecb_fx.year_end_usd_rates(ecb_fx.read_rates())
     try:
-        for r in db_manager.execute_query_readonly(_FX_QUERY) or []:
+        for r in ([] if fx else db_manager.execute_query_readonly(_FX_QUERY) or []):
             fx.setdefault(str(r["to_currency"]).upper(), {})[int(r["yr"])] = float(r["close"])
     except Exception as exc:
         # No rates -> non-USD Yahoo pay stays local-only; never a crash.
@@ -1592,7 +1594,8 @@ def get_people_universe() -> pd.DataFrame:
         #      cleaned, honorifics dropped, one ticker per company (2026-11-13).
         # _v7: footnote marks / stray spaces in names, other people's names in
         #      titles, doubled wordings (2026-11-13, re-check of the exports).
-        "people_universe_v7", _build_people_universe, sources,
+        # _v8: pay converted with ECB year-end rates, MYR and SGD included (2026-12-04).
+        "people_universe_v8", _build_people_universe, sources,
         clear=lambda: get_people_universe.clear(),
     )
     # Tickers folded on read too: a second ticker found after the frame was

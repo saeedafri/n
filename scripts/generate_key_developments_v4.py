@@ -99,10 +99,7 @@ def map_category(our_category: str) -> str:
 
 
 # ── API keys ────────────────────────────────────────────────────────────────
-OPENAI_API_KEY = os.getenv(
-    'OPENAI_API_KEY',
-    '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'
-)
+OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')  # never hard-code keys
 openai.api_key = OPENAI_API_KEY
 
 # ── DB config ────────────────────────────────────────────────────────────────
