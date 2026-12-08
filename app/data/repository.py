@@ -2894,6 +2894,43 @@ class EarningsCallRepository:
         return years
 
     @staticmethod
+    @st.cache_data(ttl=60, show_spinner=False)
+    def _mysql_transcript_signature() -> Tuple[int, int, Optional[str]]:
+        """What the local copy must hold to answer a search in this Earnings generation:
+        searchable transcripts (count, newest id) and the newest fetched_at_utc in the table,
+        which the copy records as tx:changed_through after it has applied every change up to it."""
+        row = db_manager.execute_query_readonly_raising(
+            "SELECT SUM(has_transcript = 1) AS n, MAX(CASE WHEN has_transcript = 1 THEN id END) AS max_id, "
+            "MAX(fetched_at_utc) AS changed FROM coreiq_av_earnings_call_transcripts", {})[0]
+        changed = row.get("changed")
+        if isinstance(changed, datetime):
+            changed = changed.strftime("%Y-%m-%d %H:%M:%S")
+        return int(row.get("n") or 0), int(row.get("max_id") or 0), (str(changed) if changed else None)
+
+    @staticmethod
+    def _local_copy_current() -> bool:
+        """True when the local copy holds exactly MySQL's searchable transcripts.
+
+        Earnings Calls reads MySQL as its source of truth (MIP-STG: one shared one-minute generation,
+        utils/earnings_cache.py; here a 60 s cache). The local index answers a search only when the copy matches
+        MySQL's signature for that generation; otherwise the search reads MySQL."""
+        from data import news_mirror
+        local = news_mirror.transcript_state()
+        if local is None:
+            return False
+        try:
+            remote = EarningsCallRepository._mysql_transcript_signature()
+        except Exception as exc:
+            log_structured_error(exc, page="earnings_calls", component="EarningsCallRepository",
+                                 operation="transcript_copy_signature")
+            return False
+        if local != remote:
+            from utils.server_logger import log_timing
+            log_timing("TRANSCRIPT_LOCAL_COPY_BEHIND", 0, f"local={local} mysql={remote}", level="WARNING")
+            return False
+        return True
+
+    @staticmethod
     def _search_transcripts_mysql(keyword, scoped_tickers, year, q, limit, offset, after=None):
         """Read an exact newest-first substring page directly from MySQL, without a cache.
 
@@ -3098,8 +3135,9 @@ class EarningsCallRepository:
         year_filter = int(year) if year and str(year) != 'ALL' else None
         quarter_filter = EarningsCallRepository._parse_quarter_param(quarter) if quarter and quarter != 'ALL' else None
         from data import news_mirror
+        copy_current = EarningsCallRepository._local_copy_current()
         local = news_mirror.transcript_search(
-            keyword, scoped_tickers, year_filter, quarter_filter, limit, offset, after)
+            keyword, scoped_tickers, year_filter, quarter_filter, limit, offset, after) if copy_current else None
         if local is not None:
             log_db_timing("search_transcripts_fulltext.TOTAL", "local_trigram_index",
                           (time.perf_counter() - total_start) * 1000, rows=len(local), ticker=str(ticker or ''))
@@ -3118,7 +3156,7 @@ class EarningsCallRepository:
             if indexed is not None:
                 return indexed
         results = None
-        if _LOCAL_TRANSCRIPT_SEARCH or (len(keyword) < 3 and not single_ticker):
+        if copy_current and (_LOCAL_TRANSCRIPT_SEARCH or (len(keyword) < 3 and not single_ticker)):
             results = EarningsCallRepository._like_page_from_word_index(
                 keyword, scoped_tickers, year_filter, quarter_filter, limit, offset, after=after)
         if results is None:
@@ -3208,11 +3246,12 @@ class EarningsCallRepository:
         from data import news_mirror
         # The trigram path cuts each window while it checks the match (one read of
         # each transcript instead of two); PASS 2 then only fetches the ones it left out.
+        copy_current = EarningsCallRepository._local_copy_current()
         metadata_rows = news_mirror.transcript_search(
-            keyword, scoped_tickers, _year_f, _q_f, limit=limit, window=(_BEFORE, _WINDOW))
+            keyword, scoped_tickers, _year_f, _q_f, limit=limit, window=(_BEFORE, _WINDOW)) if copy_current else None
         prefilled = {int(r["id"]): r.pop("transcript_text") for r in metadata_rows or []
                      if r.get("transcript_text") is not None}
-        if metadata_rows is None:
+        if metadata_rows is None and copy_current:
             metadata_rows = EarningsCallRepository._like_page_from_word_index(
                 keyword, scoped_tickers, _year_f, _q_f, None, 0, cap=limit)
         if metadata_rows is None:
@@ -3251,7 +3290,7 @@ class EarningsCallRepository:
             from data import news_mirror
             local = {rid: prefilled[rid] for rid in batch_ids if rid in prefilled}
             missing = [rid for rid in batch_ids if rid not in local]
-            if missing:
+            if missing and copy_current:
                 local.update(news_mirror.transcript_windows(missing, needle, _BEFORE, _WINDOW))
             out: List[Dict] = []
             for rid in batch_ids:
@@ -15564,7 +15603,7 @@ _news_mirror.on_change("news_sectors", {"companies"}, lambda: _clear_cached(News
 _news_mirror.on_change("transcripts_repository", {"tx"}, lambda: _clear_cached(EarningsCallRepository, [
     "get_earnings_calls", "get_earnings_call_by_id", "get_available_years", "get_available_quarters",
     "get_years_and_quarters", "get_all_available_years", "search_transcripts_fulltext",
-    "get_companies_with_earnings"]))
+    "get_companies_with_earnings", "_mysql_transcript_signature"]))
 bind_ram_clear("fiscal_year_end", lambda: _get_fiscal_year_end_cached.clear())
 bind_ram_clear("is_rows", lambda: IncomeStatementRepository._fetch_all_annual_rows.clear())
 bind_ram_clear("bs_rows", lambda: BalanceSheetRepository._fetch_all_annual_rows.clear())

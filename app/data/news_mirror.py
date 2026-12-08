@@ -625,16 +625,30 @@ def _tail(c, key):
 
 
 def _pull_changed(c, key):
-    """Re-copy rows whose changed_col is at or after the copy's newest value (rows
-    edited in place since the last pass). Returns rows re-copied."""
+    """Re-copy in-place updates since the last completed change pass.
+
+    The checkpoint is independent of timestamps copied by other refresh paths.
+    Returns rows re-copied.
+    """
     col = TABLES[key].get("changed_col")
     if not col:
         return 0
     t = TABLES[key]
-    since = c.execute(f"SELECT MAX({col}) FROM {t['source']}").fetchone()[0]
-    if not since:
+    # New ids and checksum repairs can carry timestamps newer than updates to
+    # older ids. MAX(local timestamp) therefore does not prove those updates
+    # were copied. Keep a separate checkpoint, advanced only after a full pass.
+    # Existing mirrors without a checkpoint get one catch-up pass over all ids.
+    checkpoint = f"{key}:changed_through"
+    since = _get_state(c, checkpoint)
+    through = _db_rows(f"SELECT MAX({col}) AS through_time FROM {t['source']}", {})[0]["through_time"]
+    if through is None:
         return 0
-    ids = [r["id"] for r in _db_rows(f"SELECT id FROM {t['source']} WHERE {col} >= :since", {"since": since})]
+    params = {"through": through}
+    where = f"{col} <= :through"
+    if since:
+        where += f" AND {col} >= :since"
+        params["since"] = since
+    ids = [r["id"] for r in _db_rows(f"SELECT id FROM {t['source']} WHERE {where}", params)]
     hi = int(_get_state(c, f"{key}:max_id", 0) or 0)
     ids = [i for i in ids if i <= hi]          # above hi: _tail's job
     sel = ", ".join(t["columns"])
@@ -652,6 +666,8 @@ def _pull_changed(c, key):
                 _insert(c, key, rows)
                 c.commit()
             changed += len(rows)
+    _set_state(c, checkpoint, _sqlite_value(through))
+    c.commit()
     return changed
 
 
@@ -1301,6 +1317,20 @@ def _phrase_like_ids(raw, kw):
 
 
 SHORT_SCAN_BUDGET_S = float(os.getenv("TRANSCRIPT_SHORT_SCAN_BUDGET_S", "8"))
+
+
+def transcript_state():
+    """(searchable transcripts, newest searchable id, tx:changed_through) in the copy, or
+    None when it cannot serve. The repository compares it with MySQL before using the copy."""
+    if not ready("tx"):
+        return None
+    try:
+        c = _conn()
+        n, max_id = c.execute(f"SELECT COUNT(*), MAX(id) FROM {TABLES['tx']['source']} INDEXED BY ix_tx_1 "
+                              "WHERE has_transcript = 1").fetchone()
+        return int(n or 0), int(max_id or 0), _get_state(c, "tx:changed_through")
+    except Exception:
+        return None
 
 
 def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0, after=None, text=True,
