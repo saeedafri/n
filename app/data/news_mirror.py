@@ -375,6 +375,96 @@ def _trigram_index(c):
     slog_warning(f"[NEWS_MIRROR][tx] trigram index built in {time.perf_counter() - started:.0f}s")
 
 
+# tx_phrase indexes each '-' as this word: unicode61 splits on '-', and "same store sales"
+# then matched "same-store sales" — 4,113 of its 4,441 phrase candidates on 2026-12-08.
+HYPHEN_WORD = "xhyphenx"
+_PHRASE_TEXT = "replace(" + _TRI_TEXT + ", '-', ' " + HYPHEN_WORD + " ')"
+
+
+def _phrase_index(c):
+    """tx_phrase: every word of every searchable transcript WITH its position (unicode61
+    like tx_words, detail=full, '-' indexed as HYPHEN_WORD), rowid = the tx_tri sort key,
+    so a phrase query streams newest first. A phrase's trigrams ("e s", "e p") sit in
+    nearly every transcript: "same store sales" read 2,720 texts for a 15-row page (31 s
+    on BIP live); its phrase query hands over near-exact candidates. Same trigger rules
+    and build conditions as tx_tri; ~460 MB and ~65 s for 30k transcripts."""
+    if (not TRIGRAM or _get_state(c, "tx:phrase") == "1" or _get_state(c, "tx:tri") != "1"
+            or copying() or "phrase" in _TRI_TRIED):
+        return
+    _TRI_TRIED.add("phrase")
+    src = TABLES["tx"]["source"]
+    sk_new, sk_old = _TRI_SK.format("new"), _TRI_SK.format("old")
+    text_new, text_old = _PHRASE_TEXT.format("new"), _PHRASE_TEXT.format("old")
+    started = time.perf_counter()
+    with _BLOCK_LOCK:
+        try:
+            for name in ("tx_phrase_ai", "tx_phrase_ad", "tx_phrase_au"):
+                c.execute(f"DROP TRIGGER IF EXISTS {name}")
+            c.execute("DROP TABLE IF EXISTS tx_phrase")
+            c.execute("DROP VIEW IF EXISTS tx_phrase_src")
+            c.execute(f"CREATE VIEW tx_phrase_src AS SELECT {_TRI_SK.format(src)} AS sk, "
+                      f"{_PHRASE_TEXT.format(src)} AS transcript_text FROM {src} WHERE has_transcript = 1")
+            c.execute("""CREATE VIRTUAL TABLE tx_phrase USING fts5(transcript_text, content='tx_phrase_src',
+                         content_rowid='sk', tokenize="unicode61 remove_diacritics 2", detail=full)""")
+            c.execute(f"""CREATE TRIGGER tx_phrase_ai AFTER INSERT ON {src} WHEN new.has_transcript = 1 BEGIN
+                          INSERT INTO tx_phrase(rowid, transcript_text) VALUES ({sk_new}, {text_new}); END""")
+            c.execute(f"""CREATE TRIGGER tx_phrase_ad AFTER DELETE ON {src} WHEN old.has_transcript = 1 BEGIN
+                          INSERT INTO tx_phrase(tx_phrase, rowid, transcript_text) VALUES ('delete', {sk_old}, {text_old}); END""")
+            c.execute(f"""CREATE TRIGGER tx_phrase_au AFTER UPDATE ON {src} BEGIN
+                          INSERT INTO tx_phrase(tx_phrase, rowid, transcript_text)
+                              SELECT 'delete', {sk_old}, {text_old} WHERE old.has_transcript = 1;
+                          INSERT INTO tx_phrase(rowid, transcript_text)
+                              SELECT {sk_new}, {text_new} WHERE new.has_transcript = 1; END""")
+            c.execute("INSERT INTO tx_phrase(tx_phrase) VALUES ('rebuild')")
+            c.execute("INSERT INTO tx_phrase(tx_phrase) VALUES ('optimize')")
+            _set_state(c, "tx:phrase", "1")
+            _set_state(c, "tx:tri_at", time.time())     # the next snapshot carries it across deploys
+            c.commit()
+        except Exception as exc:
+            c.rollback()
+            slog_warning(f"[NEWS_MIRROR][tx] phrase index not built, phrases keep the trigram index: "
+                         f"{type(exc).__name__}: {str(exc)[:160]}")
+            return
+    slog_warning(f"[NEWS_MIRROR][tx] phrase index built in {time.perf_counter() - started:.0f}s")
+
+
+# Vocabulary words ending in a phrase's first word that are ORed into its query
+# ("pricing" → 8, "foot" → 12); past this ("e" → 13,495) the word is left out.
+PHRASE_FIRST_MAX = 64
+
+
+def _phrase_match(c, needle):
+    """tx_phrase MATCH query for an ASCII lowercase `needle` of 2+ words: every
+    transcript whose lowered text holds the needle matches it, so the LIKE check stays
+    the judge. '-' becomes HYPHEN_WORD, as in the index. Inner words are whole words;
+    the first may be the end of a longer word (every vocabulary word ending in it, ORed
+    with the next word — tx_words holds the same words), the last the start of one (a
+    prefix query). A word too costly to expand is left out, which only widens the
+    candidates.
+    None → fewer than two words to anchor (the trigram path serves it)."""
+    needle = needle.replace("-", f" {HYPHEN_WORD} ")
+    words = re.findall(r"[a-z0-9]+", needle)
+    open_right = needle[-1].isalnum()
+    if open_right and words and len(words[-1]) < 3:
+        words, open_right = words[:-1], False      # "a*" would merge every word starting with a
+    if len(words) < 2:
+        return None
+    firsts = [words[0]]
+    if needle[0].isalnum():
+        firsts = [t for t in _vocab(c) if t.endswith(words[0])] or firsts
+        if len(firsts) > PHRASE_FIRST_MAX:
+            words = words[1:]
+            if len(words) < 2:
+                return None
+            firsts = [words[0]]
+    star = "*" if open_right else ""
+    # The longer words get a two-word phrase: with the whole tail each costs 15-120 ms
+    # ("year-over-year": 369 ms a page, 20 ms this way) for the same candidates.
+    second = words[1] + '"' + (star if len(words) == 2 else "")
+    return " OR ".join([f'"{" ".join(words)}"{star}']
+                       + [f'"{w} {second}' for w in firsts if w != words[0]])
+
+
 def _get_state(c, k, default=None):
     r = c.execute("SELECT v FROM mirror_state WHERE k = ?", (k,)).fetchone()
     return r[0] if r else default
@@ -887,6 +977,7 @@ def _sync_pass(changed_tables, reconcile):
             if reconcile or time.time() - last >= RECONCILE_EVERY_S:
                 _start_sweep(key)
         _trigram_index(c)
+        _phrase_index(c)
         if ready("tx") and _get_state(c, "tx:words") == "1":
             _word_caches(c)
             _vocab(c)       # off the request path: transcript_search narrows rare-word pages with it
@@ -1364,10 +1455,18 @@ def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0
         src = TABLES["tx"]["source"]
         sk = _TRI_SK.format(src)
         needle, params, scope = kw.lower(), [], None
+        _word_caches(c)
+        phrase = (_phrase_match(c, needle) if len(needle) >= 3 and _get_state(c, "tx:phrase") == "1"
+                  else None)
         if len(needle) >= 3:
-            grams = dict.fromkeys(needle[i:i + 3] for i in range(len(needle) - 2))
-            where = ["tx_tri MATCH ?"]
-            params.append(" AND ".join('"' + g.replace('"', '""') + '"' for g in grams))
+            if phrase:
+                index = "tx_phrase"
+                params.append(phrase)
+            else:
+                index = "tx_tri"
+                grams = dict.fromkeys(needle[i:i + 3] for i in range(len(needle) - 2))
+                params.append(" AND ".join('"' + g.replace('"', '""') + '"' for g in grams))
+            where = [f"{index} MATCH ?"]
             if year is not None:
                 where.append("rowid BETWEEN ? AND ?")
                 params += [(year * 10 + (q or 0)) * TRI_SK, (year * 10 + (q or 9)) * TRI_SK + TRI_SK - 1]
@@ -1381,7 +1480,7 @@ def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0
                 scope = {r[0] for r in c.execute(
                     f"SELECT {sk} FROM {src} WHERE has_transcript = 1 "
                     "AND ticker IN (SELECT value FROM json_each(?))", (json.dumps(list(tickers)),))}
-            sql = f"SELECT rowid FROM tx_tri WHERE {' AND '.join(where)} ORDER BY rowid DESC"
+            sql = f"SELECT rowid FROM {index} WHERE {' AND '.join(where)} ORDER BY rowid DESC"
             deadline = None
         else:
             where = ["has_transcript = 1"]
@@ -1412,7 +1511,8 @@ def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0
         # are a superset — "tariff": 4,336 ids against 20,862 trigram candidates, which
         # cost a page 134 ms instead of 30 ms. Pages use it only with the vocabulary
         # already in memory (the sync thread keeps it loaded; loading takes ~1 s).
-        tokens = {t for t in re.findall(r"[a-z0-9]+", needle) if len(t) >= 3} if len(needle) >= 3 else ()
+        # A phrase query's candidates are already near-exact.
+        tokens = {t for t in re.findall(r"[a-z0-9]+", needle) if len(t) >= 3} if len(needle) >= 3 and not phrase else ()
 
         def word_ids():
             if _get_state(c, "tx:words") != "1":
@@ -1429,7 +1529,6 @@ def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0
                 found = set(part) if found is None else found & set(part)
             return found
 
-        _word_caches(c)
         words = word_ids() if tokens and (limit is None or limit > 1000 or _VOCAB["terms"] is not None) else None
         def check(part):
             """The candidates of `part` that match, in order — on this thread's connection."""
@@ -1503,7 +1602,7 @@ def transcript_search(keyword, tickers=(), year=None, q=None, limit=50, offset=0
         return None
     elapsed_ms = (time.perf_counter() - started) * 1000
     log_timing("TRANSCRIPT_LOCAL_TRIGRAM", elapsed_ms,
-               f"keyword={kw[:80]!r} read={read} rows={len(rows)} offset={offset} limit={limit}",
+               f"keyword={kw[:80]!r} phrase={bool(phrase)} read={read} rows={len(rows)} offset={offset} limit={limit}",
                level="WARNING" if elapsed_ms > 500 else "INFO")
     return rows
 
