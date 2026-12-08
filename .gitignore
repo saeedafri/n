@@ -53,3 +53,7 @@ docs/*
 # EDGAR store-totals disk cache (rebuilt on demand, 24h TTL)
 data/edgar_cache/
 debug_cf_add_files.png
+
+# Claude Code plugins' local state (ruflo / claude-flow learning data, agent memory): rewritten every session, never committed
+.claude-flow/
+.swarm/
