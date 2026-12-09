@@ -283,8 +283,15 @@ def test_transcript_refetched_in_place_is_pulled(monkeypatch):
     nm._set_state(c, "tx:max_id", 10)
     c.commit()
     new = {**old, "transcript_text": "corrected text", "fetched_at_utc": datetime(2026, 10, 2), "raw_json_sha1": "b"}
-    monkeypatch.setattr(nm, "_db_rows", lambda sql, p: [{"id": 5}] if sql.startswith("SELECT id ") else [new])
+    def db_rows(sql, p):
+        # _pull_changed reads MySQL's newest fetched_at_utc first (the checkpoint it
+        # advances to after a full pass), then the changed ids, then those rows.
+        if "AS through_time" in sql:
+            return [{"through_time": new["fetched_at_utc"]}]
+        return [{"id": 5}] if sql.startswith("SELECT id ") else [new]
+    monkeypatch.setattr(nm, "_db_rows", db_rows)
     assert nm._pull_changed(c, "tx") == 1
+    assert nm._get_state(c, "tx:changed_through") == nm._sqlite_value(new["fetched_at_utc"])
     assert c.execute("SELECT transcript_text FROM coreiq_av_earnings_call_transcripts WHERE id = 5").fetchone()[0] == "corrected text"
     assert nm._pull_changed(c, "tx") == 0                  # already current → nothing re-copied
 
