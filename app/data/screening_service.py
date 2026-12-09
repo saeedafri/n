@@ -4137,50 +4137,58 @@ def apply_overview_criterion(
 # =============================================================================
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def _fetch_estimates_bulk(
+def _fetch_estimates_for_year(
     ticker_tuple: tuple,
     av_col: str,
     yf_type: str,
     yf_metric: str,
-    period_type: str,
+    year: Optional[int],
 ) -> Dict[str, float]:
-    """Bulk-fetch one estimate metric for all tickers (cached in memory).
+    """One estimate metric for one fiscal year, {ticker: raw value}.
 
-    AV companies: wide table, latest estimate_date per ticker for the horizon.
-    YF companies: long table, latest run_id, the (estimate_type, metric, period_label).
-    Returns {ticker: value} (raw — caller scales).
+    year=None is "Latest": each company's next fiscal year, the year after the one
+    in progress (last reported annual year + 2), as YF labels '+1y'.
+
+    AV rows carry the fiscal-period end (estimate_date) under three horizon labels
+    ('fiscal year' is the current feed; 'historical fiscal year' and 'next fiscal
+    year' are older loads): the fiscal year is YEAR(estimate_date) and the newest
+    fetch wins. YF only labels its years relative to today ('0y' = current, '+1y' =
+    next), so they are anchored on each company's last reported annual period:
+    0y = that year + 1. Fiscal year = calendar year of the period end, like the
+    annual statement screens.
     """
     tickers = list(ticker_tuple)
-    if not tickers:
-        return {}
-
     companies_map = CompanyRepository.get_companies_map()
     sec_tickers = [t for t in tickers if companies_map.get(t, {}).get("source") == "SEC"]
     yf_tickers  = [t for t in tickers if companies_map.get(t, {}).get("source") == "YFinance"]
-
-    is_quarter = period_type in ("CQ", "FQ")
-    av_horizon = "next fiscal quarter" if is_quarter else "next fiscal year"
-    yf_period  = "+1q" if is_quarter else "+1y"
-
     out: Dict[str, float] = {}
 
-    # ── AV (SEC) — latest estimate_date per ticker for the horizon ──
     if sec_tickers and av_col:
-        sec_sql = _build_ticker_in_list(sec_tickers)
         try:
+            sec_sql = _build_ticker_in_list(sec_tickers)
+            if year is None:
+                anchor = f"""INNER JOIN (
+                        SELECT ticker, YEAR(MAX(fiscal_date_ending)) AS last_fy
+                        FROM coreiq_av_financials_income_statement
+                        WHERE ticker IN ({sec_sql}) AND report_type = 'annual'
+                        GROUP BY ticker
+                    ) a ON a.ticker = e.ticker"""
+                year_sql = "YEAR(e.estimate_date) = a.last_fy + 2"
+            else:
+                anchor = ""
+                year_sql = f"e.estimate_date BETWEEN '{int(year)}-01-01' AND '{int(year)}-12-31'"
             rows = db_manager.execute_query_readonly(f"""
-                SELECT e.ticker, MAX(e.{av_col}) AS val
-                FROM coreiq_av_financials_earnings_estimates e
-                INNER JOIN (
-                    SELECT ticker, MAX(estimate_date) AS md
-                    FROM coreiq_av_financials_earnings_estimates
-                    WHERE ticker IN ({sec_sql})
-                      AND LOWER(horizon) = '{av_horizon}'
-                    GROUP BY ticker
-                ) latest ON e.ticker = latest.ticker AND e.estimate_date = latest.md
-                WHERE LOWER(e.horizon) = '{av_horizon}'
-                  AND e.{av_col} IS NOT NULL
-                GROUP BY e.ticker
+                SELECT ticker, val FROM (
+                    SELECT e.ticker, e.{av_col} AS val,
+                           ROW_NUMBER() OVER (PARTITION BY e.ticker
+                                              ORDER BY e.fetched_at_utc DESC, e.id DESC) AS rn
+                    FROM coreiq_av_financials_earnings_estimates e
+                    {anchor}
+                    WHERE e.ticker IN ({sec_sql})
+                      AND LOWER(e.horizon) IN ('fiscal year', 'historical fiscal year', 'next fiscal year')
+                      AND {year_sql}
+                      AND e.{av_col} IS NOT NULL
+                ) ranked WHERE rn = 1
             """)
             for r in (rows or []):
                 try:
@@ -4188,14 +4196,13 @@ def _fetch_estimates_bulk(
                 except (TypeError, ValueError):
                     pass
         except Exception as exc:
-            log_error(f"[SCREENING] estimates AV bulk failed: {exc}")
+            log_error(f"[SCREENING] estimates AV FY{year} failed: {exc}")
 
-    # ── YF — latest run_id per ticker, long format ──
     if yf_tickers and yf_type and yf_metric:
         yf_sql = _build_ticker_in_list(yf_tickers)
         try:
             rows = db_manager.execute_query_readonly(f"""
-                SELECT e.ticker, e.value AS val
+                SELECT e.ticker, e.period_label, e.value AS val, a.last_fy
                 FROM coreiq_yf_financials_earnings_estimates e
                 INNER JOIN (
                     SELECT ticker, MAX(run_id) AS rid
@@ -4203,19 +4210,156 @@ def _fetch_estimates_bulk(
                     WHERE ticker IN ({yf_sql})
                     GROUP BY ticker
                 ) latest ON e.ticker = latest.ticker AND e.run_id = latest.rid
+                LEFT JOIN (
+                    SELECT ticker, YEAR(MAX(period_end)) AS last_fy
+                    FROM coreiq_yf_financials_income_statement
+                    WHERE ticker IN ({yf_sql}) AND frequency = 'annual'
+                    GROUP BY ticker
+                ) a ON a.ticker = e.ticker
                 WHERE e.estimate_type = '{yf_type}'
                   AND e.metric        = '{yf_metric}'
-                  AND e.period_label  = '{yf_period}'
+                  AND e.period_label IN ('0y', '+1y')
                   AND e.value IS NOT NULL
+                  AND e.value <> 0   -- YF writes 0 (with 0 analysts) for no estimate
             """)
             for r in (rows or []):
+                ahead = 1 if r["period_label"] == "0y" else 2
                 try:
-                    out[r["ticker"]] = float(r["val"])
+                    if (ahead == 2 if year is None else int(r["last_fy"]) + ahead == int(year)):
+                        out[r["ticker"]] = float(r["val"])
                 except (TypeError, ValueError):
                     pass
         except Exception as exc:
-            log_error(f"[SCREENING] estimates YF bulk failed: {exc}")
+            log_error(f"[SCREENING] estimates YF FY{year} failed: {exc}")
 
+    return out
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _fetch_estimates_for_quarter(
+    ticker_tuple: tuple,
+    av_col: str,
+    yf_type: str,
+    yf_metric: str,
+    period_type: str,
+    quarter_num: Optional[int],
+    year: Optional[int],
+) -> Dict[str, float]:
+    """One quarterly estimate per company, {ticker: raw value}.
+
+    Quarters follow the quarterly statement screens: the year is the calendar year
+    of the quarter end, and the quarter is its calendar quarter (CQ) or its fiscal
+    quarter counted back from the fiscal-year-end month (FQ, get_fiscal_quarter).
+    year=None is "Latest": the first such quarter not yet reported (after the last
+    reported quarter end). AV rows carry the quarter end. YF only labels quarters
+    '0q' / '+1q', the one and two quarters after the last reported quarter (or,
+    without quarterly statements, the quarter the estimate run falls in and the next).
+    """
+    tickers = list(ticker_tuple)
+    companies_map = CompanyRepository.get_companies_map()
+    sec_tickers = [t for t in tickers if companies_map.get(t, {}).get("source") == "SEC"]
+    yf_tickers  = [t for t in tickers if companies_map.get(t, {}).get("source") == "YFinance"]
+    rows: List[tuple] = []   # (ticker, quarter end, value, fiscal-year-end month, last reported quarter end)
+
+    def as_date(v):
+        return v.date() if hasattr(v, "date") and callable(v.date) else v
+
+    if sec_tickers and av_col:
+        sec_sql = _build_ticker_in_list(sec_tickers)
+        if year is None:
+            date_sql = "AND estimate_date > CURDATE() - INTERVAL 18 MONTH"
+        else:
+            date_sql = f"AND estimate_date BETWEEN '{int(year)}-01-01' AND '{int(year)}-12-31'"
+        try:
+            for r in db_manager.execute_query_readonly(f"""
+                SELECT e.ticker, e.estimate_date AS d, e.val, a.fy_month, a.last_q FROM (
+                    SELECT ticker, estimate_date, {av_col} AS val,
+                           ROW_NUMBER() OVER (PARTITION BY ticker, estimate_date
+                                              ORDER BY fetched_at_utc DESC, id DESC) AS rn
+                    FROM coreiq_av_financials_earnings_estimates
+                    WHERE ticker IN ({sec_sql})
+                      AND LOWER(horizon) IN ('fiscal quarter', 'historical fiscal quarter', 'next fiscal quarter')
+                      AND {av_col} IS NOT NULL {date_sql}
+                ) e
+                LEFT JOIN (
+                    SELECT ticker,
+                           MONTH(MAX(CASE WHEN report_type = 'annual' THEN fiscal_date_ending END)) AS fy_month,
+                           MAX(CASE WHEN report_type = 'quarterly' THEN fiscal_date_ending END) AS last_q
+                    FROM coreiq_av_financials_income_statement
+                    WHERE ticker IN ({sec_sql})
+                    GROUP BY ticker
+                ) a ON a.ticker = e.ticker
+                WHERE e.rn = 1
+            """) or []:
+                rows.append((r["ticker"], as_date(r["d"]), r["val"], r["fy_month"], as_date(r["last_q"])))
+        except Exception as exc:
+            log_error(f"[SCREENING] estimates AV quarter failed: {exc}")
+
+    if yf_tickers and yf_type and yf_metric:
+        yf_sql = _build_ticker_in_list(yf_tickers)
+        try:
+            for r in db_manager.execute_query_readonly(f"""
+                SELECT e.ticker, e.period_label, e.value AS val, e.run_id, a.fy_month, a.last_q
+                FROM coreiq_yf_financials_earnings_estimates e
+                INNER JOIN (
+                    SELECT ticker, MAX(run_id) AS rid
+                    FROM coreiq_yf_financials_earnings_estimates
+                    WHERE ticker IN ({yf_sql})
+                    GROUP BY ticker
+                ) latest ON e.ticker = latest.ticker AND e.run_id = latest.rid
+                LEFT JOIN (
+                    SELECT ticker,
+                           MONTH(MAX(CASE WHEN frequency = 'annual' THEN period_end END)) AS fy_month,
+                           MAX(CASE WHEN frequency = 'quarterly' THEN period_end END) AS last_q
+                    FROM coreiq_yf_financials_income_statement
+                    WHERE ticker IN ({yf_sql})
+                    GROUP BY ticker
+                ) a ON a.ticker = e.ticker
+                WHERE e.estimate_type = '{yf_type}'
+                  AND e.metric        = '{yf_metric}'
+                  AND e.period_label IN ('0q', '+1q')
+                  AND e.value IS NOT NULL
+                  AND e.value <> 0   -- YF writes 0 (with 0 analysts) for no estimate
+            """) or []:
+                try:
+                    last_q = as_date(r["last_q"])
+                    if last_q is None:
+                        # The quarter the run falls in, on the company's quarter grid.
+                        run = pd.Timestamp(str(r["run_id"])[:8])
+                        shift = (int(r["fy_month"] or 12) - run.month) % 3
+                        last_q = (run + pd.DateOffset(months=shift - 3)).date()
+                    ahead = 1 if r["period_label"] == "0q" else 2
+                    d = (pd.Timestamp(last_q) + pd.DateOffset(months=3 * ahead)).date()
+                    rows.append((r["ticker"], d, r["val"], r["fy_month"], last_q))
+                except (TypeError, ValueError):
+                    pass
+        except Exception as exc:
+            log_error(f"[SCREENING] estimates YF quarter failed: {exc}")
+
+    best: Dict[str, tuple] = {}
+    for ticker, d, val, fy_month, last_q in rows:
+        if d is None or val is None:
+            continue
+        if period_type == "FQ" and fy_month:
+            qn = get_fiscal_quarter(d.month, int(fy_month))
+        else:
+            qn = (d.month - 1) // 3 + 1
+        if quarter_num and qn != quarter_num:
+            continue
+        if year is None:
+            if last_q is not None and d <= last_q:
+                continue
+            # Latest: the nearest quarter still to be reported.
+            if ticker not in best or d < best[ticker][0]:
+                best[ticker] = (d, val)
+        elif d.year == year and (ticker not in best or d > best[ticker][0]):
+            best[ticker] = (d, val)
+    out: Dict[str, float] = {}
+    for ticker, (_, val) in best.items():
+        try:
+            out[ticker] = float(val)
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -4236,29 +4380,48 @@ def apply_estimates_criterion(
         out = working_df.copy(); out[display_col] = None
         return out, {"type": "financial", "rows_in": 0, "rows_out": 0, "elapsed_ms": 0}
 
-    # Analyst estimates are a relative horizon (current / next fiscal period) — the
-    # source tables carry no absolute target year beyond "next fiscal year". Honour
-    # the selected year only up to the next fiscal year; anything further out has no
-    # estimate data, so show N/A (non-filtering) rather than mislabel next-FY data.
-    _cur_fy = date.today().year
+    # FY reads the fiscal-year rows (Latest = each company's next fiscal year);
+    # quarters read the quarter rows (Latest = the next quarter still to report).
     try:
         _yr = None if (not year_str or year_str == "Latest") else int(year_str)
     except (TypeError, ValueError):
         _yr = None
-    if _yr is not None and _yr > _cur_fy + 1:
-        out = working_df.copy(); out[display_col] = None
+    fetch_args = (tuple(sorted(tickers)),
+                  mi.get("av_col", ""), mi.get("yf_type", ""), mi.get("yf_metric", ""))
+    qr = criterion.get("quarter_range") or {}
+    if period_type != "FY" and qr:
+        # Quarter range: one display-only column per quarter in [from, to].
+        labels = _quarter_range_labels(qr.get("from_q", 1), qr.get("from_y"),
+                                       qr.get("to_q", 4), qr.get("to_y"),
+                                       prefix=("FQ" if period_type == "FQ" else "Q"))
+
+        def one_quarter(label):
+            q, y = label.split()
+            return _fetch_estimates_for_quarter(*fetch_args, period_type, int(q[-1]), int(y))
+
+        with ThreadPoolExecutor(max_workers=min(len(labels), 6)) as pool:
+            per_quarter = list(pool.map(one_quarter, labels))
+        out = working_df.copy()
+        cols = [f"{mi['label']} ({unit}) [{lbl}]" for lbl in labels]
+        scale = DB_SCALE if mi.get("scale_mm") else 1
+        for col, vals in zip(cols, per_quarter):
+            out[col] = out["ticker"].map(lambda t, v=vals: round(v[t] / scale, 4) if t in v else None)
+        criterion["quarter_cols"] = cols
         return out, {
             "type": "financial", "statement": "Estimates", "metric": mi["label"],
-            "rows_in": rows_in, "rows_out": rows_in, "with_data": 0,
-            "no_estimate_for_year": _yr,
+            "period_type": period_type, "quarter_range": qr, "quarter_cols": cols,
+            "rows_in": rows_in, "rows_out": rows_in,
+            "with_data": int(out[cols].notna().any(axis=1).sum()),
             "elapsed_ms": (time.perf_counter() - t_total) * 1000,
         }
-
-    vals = _fetch_estimates_bulk(
-        tuple(sorted(tickers)),
-        mi.get("av_col", ""), mi.get("yf_type", ""), mi.get("yf_metric", ""),
-        period_type,
-    )
+    if period_type == "FY":
+        vals = _fetch_estimates_for_year(*fetch_args, _yr)
+    else:
+        try:
+            _qn = int(str(criterion.get("quarter") or "").replace("Q", "")) or None
+        except ValueError:
+            _qn = None
+        vals = _fetch_estimates_for_quarter(*fetch_args, period_type, _qn, _yr)
     if mi.get("scale_mm"):
         vals = {t: v / DB_SCALE for t, v in vals.items() if v is not None}
 
@@ -6595,15 +6758,11 @@ def _apply_generic_year_range(
     range: no operator/threshold is applied, and a company missing a year shows
     N/A rather than dropping out.
 
-    Key Stats, Ratios and Forecasting each read a different table through their
-    own applier, so the Income-Statement year-range path
+    Key Stats, Ratios, Estimates and Forecasting each read a different table through
+    their own applier, so the Income-Statement year-range path
     (``_apply_year_range_criterion``) cannot serve them — it is wired to
     ``sec_col`` / ``yf_item``. Replaying the per-year applier keeps one source of
     truth per statement and costs one query per year.
-
-    Estimates is deliberately NOT routed here: that source carries only the
-    current and next fiscal year (see apply_estimates_criterion), so a range
-    would render the same number under several year headings.
     """
     t_total = time.perf_counter()
     rows_in = len(working_df)
@@ -6753,6 +6912,9 @@ def recompute_working_set(
                     return apply_ratios_criterion(crit, src_df)
                 return apply_tabular_market_data_criterion(crit, src_df)
             if stmt_name == "Estimates":
+                if crit.get("year_range"):
+                    return _apply_generic_year_range(
+                        crit, src_df, apply_estimates_criterion)
                 return apply_estimates_criterion(crit, src_df)
             if stmt_name == "Forecasting":
                 if crit.get("year_range"):

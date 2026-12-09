@@ -313,6 +313,7 @@ from data.screening_config import (
     SCREENING_YEARS,
     FORWARD_SCREENING_YEARS,
     FORWARD_LOOKING_STMTS,
+    ESTIMATES_STMT,
     KEYDEV_CATEGORIES,
     KEYDEV_CATEGORIES_ALL,
     KEYDEV_LABEL_TO_KEY,
@@ -4824,6 +4825,9 @@ def _render_financial_form():
                 if _ymode == "Year range":
                     _rng_years = [int(y) for y in _years]   # numeric years, no "Latest"
                     _dr = [int(y) for y in (default_year_range or [])]
+                    if not _dr and stmt == ESTIMATES_STMT:
+                        # Estimates exist for the current fiscal year and two ahead.
+                        _dr = [SCREENING_YEARS[0], SCREENING_YEARS[0] + 2]
                     _from_idx = (_rng_years.index(_dr[0]) if _dr and _dr[0] in _rng_years
                                  else min(4, len(_rng_years) - 1))
                     _to_idx = (_rng_years.index(_dr[-1]) if _dr and _dr[-1] in _rng_years

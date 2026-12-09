@@ -527,15 +527,11 @@ ADDITIONAL_DATA_TYPES = {
 
 # Statement types whose Year selector offers a "Year range" mode (one display-only
 # column per fiscal year). Segment statements get it too, via is_segment_stmt.
-#
-# Estimates is deliberately ABSENT. That source carries only the current and next
-# fiscal year — verified on STG: Revenue Estimate (Avg) returns the identical
-# value for FY2026 and FY2027 and nothing at all for FY2029 — so a range would
-# print one number under several year headings. Key Stats, Ratios and Forecasting
-# all vary per year and are included.
+# Estimates reads each fiscal year's own estimate (_fetch_estimates_for_year);
+# years with no estimate show N/A.
 YEAR_RANGE_STMTS = {
     "Income Statement", "Balance Sheet", "Cash Flow",
-    "Key Stats", "Ratios", "Forecasting",
+    "Key Stats", "Ratios", "Estimates", "Forecasting",
 }
 
 # Financial form: hide Additional Data for tabular + segment statement types.
