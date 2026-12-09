@@ -26,9 +26,16 @@ TEXTS = [
     "Nothing relevant here.",
     "supply  chain (two spaces) and 5% growth",
     "Consumer, consumer, CONSUMER — and the café",
+    "Same-store sales rose 4%; foot-traffic too.",
+    "Our same store sales and pricing power held.",
+    "Repricing powerhouse, foot  traffic (two spaces).",
+    "\u212aelvin scale: the ABİLITY of e-commerce",   # Kelvin sign + 'İ' inside phrases
 ]
 KEYWORDS = ["tariff", "inflation", "consumer", "AI", "supply chain", "e-commerce", "GLP-1",
-            "100%", "abi", "kelvin", "zzqxv", "5%", "a", "the", "chain (two"]
+            "100%", "abi", "kelvin", "zzqxv", "5%", "a", "the", "chain (two",
+            "same store sales", "same-store sales", "store sales", "-store", "pricing power",
+            "foot traffic", "foot-traffic", "foot  traffic", "kelvin scale", "the abi", "e sales",
+            "sales rose 4", "4%; foot", "ricing pow", "of e-commerce"]
 
 
 def _rows():
@@ -60,7 +67,8 @@ def mirror(monkeypatch):
     monkeypatch.setattr(nm, "_VOCAB", {"terms": None})
     monkeypatch.setattr(nm, "_LIKE_IDS", {})
     nm._trigram_index(conn)
-    assert nm._get_state(conn, "tx:tri") == "1"
+    nm._phrase_index(conn)
+    assert nm._get_state(conn, "tx:tri") == "1" and nm._get_state(conn, "tx:phrase") == "1"
     repo.EarningsCallRepository.search_transcripts_fulltext.clear()
     yield conn
     repo.EarningsCallRepository.search_transcripts_fulltext.clear()
@@ -98,6 +106,43 @@ def test_pages_filters_and_cursor(mirror, keyword):
     assert ids(nm.transcript_search(keyword, q=3, limit=None)) == brute(mirror, keyword, q=3)
     assert ids(nm.transcript_search(keyword, tickers=("TGT", "M"), limit=None)) == \
         brute(mirror, keyword, tickers=("TGT", "M"))
+
+
+def phrase_ids(conn, keyword):
+    match = nm._phrase_match(conn, keyword.lower())
+    return match and {r[0] % nm.TRI_SK for r in conn.execute(
+        "SELECT rowid FROM tx_phrase WHERE tx_phrase MATCH ?", (match,))}
+
+
+def test_phrase_candidates_are_near_exact(mirror):
+    """"same store sales" must not pull in "same-store sales" (4,113 of its 4,441 phrase
+    candidates on the real copy, when '-' was a plain separator)."""
+    for kw in ("same store sales", "same-store sales", "pricing power", "foot traffic", "kelvin scale"):
+        assert phrase_ids(mirror, kw) >= set(brute(mirror, kw)), kw
+    assert phrase_ids(mirror, "same store sales") == set(brute(mirror, "same store sales"))
+    assert phrase_ids(mirror, "same-store sales") == set(brute(mirror, "same-store sales"))
+    # Words can't tell one space from two: "foot  traffic" stays a candidate, the
+    # LIKE check drops it; "foot-traffic" is no longer one.
+    assert phrase_ids(mirror, "foot traffic") == set(brute(mirror, "foot  traffic"))
+    assert brute(mirror, "foot traffic") == []
+
+
+def test_single_words_keep_the_trigram_path(mirror):
+    for kw in ("tariff", "100%", "abi", "foot "):
+        assert nm._phrase_match(mirror, kw) is None, kw
+
+
+@pytest.mark.parametrize("first_max", [0, 1, 64])
+def test_phrases_equal_brute_force_whatever_the_first_word_expansion(mirror, monkeypatch, first_max):
+    monkeypatch.setattr(nm, "PHRASE_FIRST_MAX", first_max)
+    for kw in KEYWORDS:
+        assert ids(nm.transcript_search(kw, limit=None, text=False)) == brute(mirror, kw), kw
+
+
+def test_phrases_without_the_phrase_index_use_trigrams(mirror):
+    nm._set_state(mirror, "tx:phrase", "0")
+    for kw in KEYWORDS:
+        assert ids(nm.transcript_search(kw, limit=None, text=False)) == brute(mirror, kw), kw
 
 
 def test_page_carries_text_and_metadata(mirror):
@@ -148,6 +193,7 @@ def test_new_changed_and_deleted_transcripts_are_searchable_at_once(mirror):
     mirror.execute(f"DELETE FROM {src} WHERE id = 1000")
     assert nm.transcript_search("nearshoring") == []
     assert mirror.execute("INSERT INTO tx_tri(tx_tri, rank) VALUES ('integrity-check', 1)") is not None
+    assert mirror.execute("INSERT INTO tx_phrase(tx_phrase, rank) VALUES ('integrity-check', 1)") is not None
     for kw in KEYWORDS:
         assert ids(nm.transcript_search(kw, limit=None)) == brute(mirror, kw)
 
@@ -173,7 +219,8 @@ def test_repository_page_and_export_use_the_index(mirror, monkeypatch):
 
 
 REAL_KEYWORDS = ["tariff", "inflation", "consumer", "AI", "supply chain", "e-commerce", "GLP-1",
-                 "100%", "Temu", "zzqxvq", "the", "5%"]
+                 "100%", "Temu", "zzqxvq", "the", "5%", "pricing power", "same store sales",
+                 "foot traffic", "private label", "same-store sales", "year-over-year", "u.s. tariffs"]
 
 
 @pytest.mark.skipif(not os.getenv("TRANSCRIPT_PARITY_MIRROR"), reason="needs a full local copy")
