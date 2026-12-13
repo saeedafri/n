@@ -1,0 +1,158 @@
+/* The minimum to put Streamlit's own wrappers under the design (design.css is loaded before this, unchanged).
+   body carries .dk-root.as-app.pv-app (bip/ui.py BOOT), so every design rule scoped by them applies; the rules here only
+   replace what the Next.js layout gets from its own grid: the rail and sidebar are fixed, the page is Streamlit's main. */
+
+/* Streamlit chrome off: header, toolbar, its sidebar, the running indicator */
+header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"],
+section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stAppIframeResizerAnchor"] { display: none !important; }
+
+body.as-app { display: block; background: var(--pv-canvas); }
+body .stApp, body [data-testid="stAppViewContainer"] {
+  background: var(--pv-canvas); color: var(--cs-color-text-primary);
+  font-family: var(--cs-type-body-font-family); font-size: var(--cs-type-body-font-size); line-height: var(--cs-type-body-line-height);
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+}
+html[data-cs-theme="dark"] { color-scheme: dark; }
+/* the document scrolls, as in Next.js (Streamlit scrolls its main section inside a fixed-height app) */
+body .stApp, body [data-testid="stAppViewContainer"] { position: relative; overflow: visible; height: auto; min-height: 100vh; }
+
+/* the frame: rail and sidebar fixed to the left, the page beside them */
+.bip-frame .as-nav { position: fixed; left: 0; top: 0; bottom: 0; width: var(--as-rail); }
+.bip-frame .as-prod { position: fixed; top: 0; bottom: 0; left: var(--as-rail); width: var(--as-prod); }
+body[data-primary="pinned"] .bip-frame .as-prod { left: var(--as-wide); }
+body .stApp section[data-testid="stMain"] { margin-left: calc(var(--as-rail) + var(--as-prod)); flex: 1 1 auto; width: auto; min-width: 0; padding: 0; min-height: 100vh; height: auto; overflow: visible; }
+body[data-primary="pinned"] .stApp section[data-testid="stMain"] { margin-left: calc(var(--as-wide) + var(--as-prod)); }
+body .stApp .stMainBlockContainer { padding: 0; max-width: none; min-height: 100vh; display: flex; flex-direction: column; }
+
+/* the page: Next.js's .dk-pbody.as-body (24 32 48 padding, 8 gap), the footer full width at the bottom */
+.stMainBlockContainer > [data-testid="stVerticalBlock"] { flex: 1; gap: var(--cs-space-3); padding-top: var(--cs-space-6); }
+.stMainBlockContainer > [data-testid="stVerticalBlock"] > * { box-sizing: border-box; }
+.stMainBlockContainer > [data-testid="stVerticalBlock"] > :not(.st-key-bip-foot, :has(> .st-key-bip-foot)) { padding-inline: var(--cs-space-7); }
+.stMainBlockContainer > [data-testid="stVerticalBlock"] > :has(> .st-key-bip-foot) { margin-top: auto; padding-top: calc(var(--cs-space-8) - var(--cs-space-3)); }   /* .dk-pbody bottom padding, less the flow gap */
+.stMainBlockContainer:has(.as-door) > [data-testid="stVerticalBlock"] { padding-top: 0; }
+.stMainBlockContainer:has(.as-door) > [data-testid="stVerticalBlock"] > * { padding-inline: 0; }
+.stMainBlockContainer:has(.as-door) > [data-testid="stVerticalBlock"] > :has(> .st-key-bip-foot) { padding-top: 0; }
+/* elements that draw nothing in the flow: the boot script, the frame (fixed), an empty header slot */
+.stElementContainer:has(> .stHtml > script:only-child), .stElementContainer:has(> [data-testid="stEmpty"]) { display: none; }
+.stElementContainer.st-key-bip_frame { display: contents; }
+.st-key-bip_frame div:not(.bip-frame *) { display: contents; }
+/* the shell and footer never dim while a page reruns */
+.st-key-bip_frame, .st-key-bip-foot, .st-key-bip-foot * { opacity: 1 !important; transition: none !important; }
+
+/* st.html wrappers: no Streamlit list padding or margins inside design markup */
+/* (margins: design.css's own .dk-root :where(h1…, p, ul) reset beats Streamlit's element rules; only these need help) */
+.stHtml :is(ul, ol, dl) { padding-left: 0; }   /* Streamlit's .stHtml ul { padding-left } (same specificity, loaded earlier) */
+.stHtml :where(h1, h2, h3, h4, h5, h6) { padding: 0; font-family: inherit; color: inherit; scroll-margin-top: var(--cs-space-5); }
+
+/* cards: a Streamlit container holding a .bip-card-mark (bip/ui.py card) takes .pv-app .dk-card's look; flags on the mark:
+   --fold (foldable), --dl (download in the title row), bip-cls-<class> (a design class such as as-macro) */
+.stElementContainer:has(> .stHtml > .bip-card-mark) { display: none; }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) {
+  position: relative; padding: var(--cs-space-4) var(--cs-space-5); gap: 0;
+  background: var(--pv-card); border: 1px solid var(--pv-card-edge); border-radius: var(--cs-radius-4); box-shadow: var(--cs-color-elevation-1);
+}
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card--dl) .dk-card__head { margin-right: calc(var(--cs-density-control-height) + var(--cs-space-1)); }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer:has(> .stDownloadButton) {
+  position: absolute; top: calc(var(--cs-space-4) - var(--cs-space-2)); right: calc(var(--cs-space-5) - var(--cs-space-3)); width: auto; z-index: 1;
+}
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card--fold) > .stElementContainer:has(> .stDownloadButton) { right: var(--cs-space-3); }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton button {
+  width: var(--cs-density-control-height); min-height: var(--cs-density-control-height); height: var(--cs-density-control-height);
+  padding: 0; border: 0; background: none; border-radius: var(--cs-radius-4); color: var(--cs-color-text-secondary); font-size: 0;
+}
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton button:hover { background: var(--cs-color-surface-raised-hover); color: var(--cs-color-text-primary); }
+/* its label ("Download <title>") is the button's name, read but not shown; the icon is the design's (icons.tsx download) */
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton button { justify-content: center; }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton button > div,
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton [data-testid="stMarkdownContainer"] {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) > .stElementContainer .stDownloadButton button::before {
+  content: ""; flex: none; width: var(--cs-density-indicator-size); height: var(--cs-density-indicator-size); background: currentColor;
+  -webkit-mask: var(--bip-download) center / contain no-repeat; mask: var(--bip-download) center / contain no-repeat; }
+:root { --bip-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11M7 10l5 5 5-5M5 19.5h14'/%3E%3C/svg%3E"); }
+/* the foldable card: a checkbox holds open/closed in the browser (no rerun); closed hides the body and the note */
+.bip-foldbox { position: absolute; opacity: 0; pointer-events: none; }
+.bip-foldbox:checked + .as-fold__sum .as-fold__hint::before { content: attr(data-open); }
+.bip-foldbox:checked + .as-fold__sum .as-fold__chev { transform: rotate(180deg); }
+.bip-foldbox:focus-visible + .as-fold__sum { outline: 2px solid var(--cs-color-focus-ring); outline-offset: 2px; }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-foldbox:not(:checked)) > .stElementContainer:not(:has(.bip-foldbox, .stDownloadButton, .bip-card-mark)),
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-foldbox:not(:checked)) > :not(.stElementContainer) { display: none; }
+.bip-foldbox:checked + .as-fold__sum { margin-bottom: var(--cs-space-3); }   /* .as-fold__body's margin-top */
+/* the page grid (ui.grid): cards space-4 apart; design.css .dk-pgrid's margin (space-2), or under a bare page title
+   .pv-title + .dk-pgrid's (space-6 − space-3) */
+[class*="st-key-bip-grid"] { gap: var(--cs-space-4); margin-top: var(--cs-space-2); }
+.stElementContainer:has(> .stHtml > .pv-title:last-child) + div > [class*="st-key-bip-grid"] { margin-top: calc(var(--cs-space-6) - var(--cs-space-3)); }
+/* parts drawn in one st.html that Next.js lays out as siblings in the flow: add the flow's gap (space-3) back */
+.stHtml > .pv-title + .pv-jump { margin-top: calc(var(--cs-space-3) * 2); }
+.stHtml > .dx-src + .as-filings { margin-top: calc(var(--cs-space-4) + var(--cs-space-3)); }
+[data-testid="stHorizontalBlock"] { gap: var(--cs-space-4); }
+.bip-card__sub { font-size: var(--cs-type-size-2); color: var(--cs-color-text-secondary); }
+
+/* tables: the first column stays while the table scrolls sideways; folded rows open with a CSS-only toggle */
+.bip-table { display: grid; }
+.bip-table .dk-rows :is(thead th, tbody th):first-child { position: sticky; left: 0; z-index: 1; background: var(--pv-card); }
+.bip-fold { position: absolute; opacity: 0; pointer-events: none; }
+.dx-js .bip-fold:checked ~ .dk-tablewrap .dx-fold .dx-detail { display: table-row; }
+.bip-fold:not(:checked) ~ .dx-more .bip-fold__hide, .bip-fold:checked ~ .dx-more .bip-fold__show { display: none; }
+.bip-fold:checked ~ .dx-more svg.dk-i { transform: rotate(180deg); }
+.bip-table .dx-more { cursor: pointer; }
+
+/* charts: a component's box is exactly the chart; labels may run past the svg's edge, as in Next.js */
+.stBidiComponent:has(.bip-ch) { width: 100%; }
+.stElementContainer:has(> .stBidiComponent .bip-ch), .stBidiComponent:has(.bip-ch), .stBidiComponent:has(.bip-ch) div, .bip-ch > svg { overflow: visible !important; }
+
+/* Streamlit widgets a page may still use, in the design's colours (both themes) */
+.stApp [data-baseweb="input"], .stApp [data-baseweb="select"] > div, .stApp [data-baseweb="textarea"] {
+  background: var(--cs-color-surface-page); border-color: var(--cs-color-border-strong); color: var(--cs-color-text-primary);
+}
+.stApp [data-baseweb="input"] input, .stApp [data-baseweb="textarea"] textarea { color: var(--cs-color-text-primary); -webkit-text-fill-color: var(--cs-color-text-primary); }
+.stApp [data-baseweb="popover"] ul, .stApp [data-baseweb="menu"] { background: var(--cs-color-surface-page); color: var(--cs-color-text-primary); }
+.stApp [data-testid="stWidgetLabel"], .stApp .stMarkdown, .stApp .stCaption { color: var(--cs-color-text-primary); font-family: inherit; }
+.stApp .stButton > button, .stApp .stDownloadButton > button {
+  font-family: inherit; border-radius: var(--cs-radius-4); border-color: var(--cs-color-border-strong);
+  background: var(--cs-color-surface-page); color: var(--cs-color-text-primary);
+}
+.stApp .stButton > button:hover, .stApp .stDownloadButton > button:hover { background: var(--cs-color-surface-raised-hover); border-color: var(--cs-color-border-strong); color: var(--cs-color-text-primary); }
+
+/* Streamlit's global p/ol/ul/dl font-size (1rem) would beat the design's inherited sizes on class-less elements */
+body :is(p, ol, ul, dl) { font-size: inherit; }
+
+/* design rules scoped to .dk-card, mapped to the card container (design.css lines quoted) */
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) .as-ch :is(.plan, .pt, .pt2) { fill: var(--pv-card); }   /* .pv-app .dk-card .as-ch .pt */
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) .a2-mk__d { stroke: var(--pv-card); }                    /* .pv-app .dk-card .a2-mk__d */
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark) .a2-mk__d--f { fill: var(--pv-card); }
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-card-mark):has(svg.a2-mk) .dk-legend .as-sw-line--dash {
+  border-top: 0; height: 2px; width: calc(var(--cs-space-5) + var(--cs-space-2)); background: repeating-linear-gradient(90deg, var(--dk-ink) 0 6px, transparent 6px 11px); }
+
+/* ui.card(cls=...): the design classes a card may carry, mapped to the card container */
+[data-testid="stVerticalBlock"]:has(> .stElementContainer .bip-cls-as-macro) .dk-card__src { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--cs-space-2) var(--cs-space-4); }
+.stMainBlockContainer:has(.as-door) > [data-testid="stVerticalBlock"] { gap: 0; }
+
+/* Streamlit's own widgets under the dark tokens (its server theme is light): the input's inner box, radio text, and canvas
+   grids (st.dataframe / st.data_editor draw on a canvas in the server theme: inverted, the nearest CSS can get) */
+.stApp [data-baseweb="base-input"] { background: transparent; }
+[data-cs-theme="dark"] .stApp [data-testid="stRadio"] [role="radiogroup"] label :is(p, div) { color: var(--cs-color-text-primary); }
+[data-cs-theme="dark"] .stApp [data-testid="stDataFrame"] { filter: invert(0.9) hue-rotate(180deg); }
+
+/* the skip link's target */
+section[data-testid="stMain"]:focus { outline: none; }
+
+/* small screens (< 900 px): design.css's bar and drawer, on the frame's elements (Next.js places them as .as-app children) */
+@media (max-width: 899.98px) {
+  .bip-frame .as-nav { display: none; }
+  .bip-frame .bip-mbar { position: fixed; left: 0; right: 0; z-index: 60; }
+  body .stApp section[data-testid="stMain"], body[data-primary="pinned"] .stApp section[data-testid="stMain"] { margin-left: 0; padding-top: var(--bip-mbar); }
+  .bip-frame .as-prod, body[data-primary="pinned"] .bip-frame .as-prod {
+    position: fixed; inset: var(--bip-mbar) auto 0 0; z-index: 50; width: min(304px, 86vw); visibility: hidden; transform: translateX(-100%);
+    transition: transform var(--cs-motion-enter-1) var(--cs-motion-easing-enter), visibility 0s linear var(--cs-motion-enter-1); }
+  body[data-drawer="open"] .bip-frame .as-prod { visibility: visible; transform: none; box-shadow: var(--cs-color-elevation-3); transition: transform var(--cs-motion-enter-1) var(--cs-motion-easing-enter); }
+  [data-cs-theme="dark"] body[data-drawer="open"] .bip-frame .as-prod { box-shadow: inset -1px 0 0 var(--cs-color-border-subtle); background: var(--cs-color-surface-subtle); }
+  .bip-frame .as-prod .a2-head { display: none; }
+  .bip-frame .as-prod .as-prod__in { height: calc(100dvh - var(--bip-mbar)); padding-top: var(--cs-space-2); }
+  body[data-drawer="open"] .bip-frame .bip-scrim { opacity: 1; pointer-events: auto; }
+  .stMainBlockContainer > [data-testid="stVerticalBlock"] > :not(.st-key-bip-foot, :has(> .st-key-bip-foot)) { padding-inline: var(--cs-space-4); }
+}
+@media (max-width: 899.98px) and (prefers-reduced-motion: reduce) { .bip-frame .as-prod { transition: none !important; } }
+/* screen-reader text sits at its card's top right corner: the card container is positioned (Next.js's is not), so a wide
+   .dk-sr table (min-content width) would otherwise stretch the page sideways from wherever it falls */
+.stApp .dk-sr { right: 0; top: 0; }
