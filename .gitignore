@@ -57,3 +57,5 @@ debug_cf_add_files.png
 # Claude Code plugins' local state (ruflo / claude-flow learning data, agent memory): rewritten every session, never committed
 .claude-flow/
 .swarm/
+.understand-anything/
+.gemini/
