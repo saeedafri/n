@@ -1,0 +1,15 @@
+{
+  "mode": "after",
+  "seconds": 8.060196667000127,
+  "rss_mib": 214.890625,
+  "rows": 4000000,
+  "chunks": 336000,
+  "row_hash_xor": "1103129472113242716",
+  "stats_hash_xor": "17652610443935612929",
+  "file_bytes": 139955930,
+  "scope": "synthetic4MLABSTATrows parse+growth+fingerprints+stats; no DB/network/metadata/upsert",
+  "configuration": {
+    "partitions": 64,
+    "parse_rows": 50000
+  }
+}

@@ -1846,7 +1846,8 @@ def _calendar_tickers_matching_sectors(
         sector_set = {s.strip() for s in sectors if s and str(s).strip()}
         if not sector_set:
             return tuple()
-        companies_map = CompanyRepository.get_companies_map()
+        from core.company_scope import filter_company_map
+        companies_map = filter_company_map(CompanyRepository.get_companies_map())
         out: List[str] = []
         for m in all_tickers_meta:
             t = m.get("ticker")

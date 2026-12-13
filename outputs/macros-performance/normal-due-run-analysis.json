@@ -1,0 +1,128 @@
+{
+  "profile_result": "outputs/macros-performance/20261105T093124.032472Z-normal-due-no-email.json",
+  "log_sha256": "4df8ff3fc91a6b1afd82edcfb762e201f3a7fbddcad36c19abcef1199d82465c",
+  "command_status": "succeeded",
+  "exit_code": 0,
+  "wall_seconds": 618.851342,
+  "sampled_peak_rss_mib": 2879.109,
+  "direct_child_maxrss_mib": 2896.625,
+  "source_summary": {
+    "census": "No due/stale programs; calendar refresh failed HTTP 500 after five existing retries and stored calendar was retained.",
+    "bls": "One due JOLTS (jt) release and eight stale datasets: cu,cw,su,ap,ce,pc,cx,la.",
+    "bea": "NIPA stale sweep loaded newly published observations.",
+    "fred": "No due/stale datasets."
+  },
+  "calendar_refresh_fallback": true,
+  "email_included": false,
+  "dataset_phase_seconds_scope": "Loader-reported dataset elapsed time; not an independent full command duration.",
+  "dataset_phases": [
+    {
+      "dataset": "jt",
+      "rows": 628661,
+      "new": 989,
+      "revised": 690,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 23.0,
+      "log_line": 20
+    },
+    {
+      "dataset": "cu",
+      "rows": 1774824,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 26.0,
+      "log_line": 23
+    },
+    {
+      "dataset": "cw",
+      "rows": 1697834,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 29.0,
+      "log_line": 26
+    },
+    {
+      "dataset": "su",
+      "rows": 9674,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 11.0,
+      "log_line": 29
+    },
+    {
+      "dataset": "ap",
+      "rows": 356553,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 15.0,
+      "log_line": 32
+    },
+    {
+      "dataset": "ce",
+      "rows": 8381987,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 56.0,
+      "log_line": 35
+    },
+    {
+      "dataset": "pc",
+      "rows": 1563904,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 28.0,
+      "log_line": 38
+    },
+    {
+      "dataset": "cx",
+      "rows": 2294006,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 122.0,
+      "log_line": 41
+    },
+    {
+      "dataset": "la",
+      "rows": 15665539,
+      "new": 0,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 78.0,
+      "log_line": 45
+    },
+    {
+      "dataset": "NIPA",
+      "rows": 3550901,
+      "new": 6007,
+      "revised": 0,
+      "removed": 0,
+      "dropped": 0,
+      "seconds": 50.0,
+      "log_line": 51
+    }
+  ],
+  "total_new_values": 6996,
+  "total_revised_values": 690,
+  "total_removed_values": 0,
+  "source_warnings": [
+    "Census retail release schedule returned HTTP 500; stored calendar used.",
+    "BLS la reported 22 series starting later than their published begin year."
+  ],
+  "interpretation": "Successful normal due/stale execution with actual new/revised warehouse values, not a full rebuild or uniform daily performance guarantee. The Census calendar degradation remains unresolved."
+}

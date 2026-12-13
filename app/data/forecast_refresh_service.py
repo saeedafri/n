@@ -1462,8 +1462,8 @@ def send_model_refresh_email(
       FORECAST_AUTO_REFRESH_EMAIL_QUARTERLY=0  stops quarterly alone, annual unaffected
 
     Both gates sit at this single choke point, which every caller routes through:
-    the per-ticker "Refresh Now" button, "Refresh All", and the scheduled
-    utils/forecast_auto_refresh.py worker.
+    the per-ticker "Refresh Now" button and "Refresh All". (The scheduled refresh runs
+    on the Mac mini pipeline host since 2026-12-11.)
     """
     if os.getenv("FORECAST_REFRESH_EMAIL", "1").strip().lower() in ("0", "false", "no", "off"):
         log_info(f"[forecast_email] SUPPRESSED: forecast refresh mail is switched off "

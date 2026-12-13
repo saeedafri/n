@@ -3211,7 +3211,8 @@ def main() -> None:
         del _threading
 
     _companies_t = perf_counter()
-    companies = RevenueForecastService.get_companies()
+    from core.company_scope import filter_company_rows
+    companies = filter_company_rows(RevenueForecastService.get_companies())
     log_timing("FORECASTING_get_companies", (perf_counter() - _companies_t) * 1000,
                f"count={len(companies)} cached={'yes' if (perf_counter()-_companies_t)*1000 < 50 else 'no'}",
                level="INFO")

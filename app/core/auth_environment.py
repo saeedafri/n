@@ -47,3 +47,19 @@ def idp_base_url() -> str:
     if not (env_values & {"production", "prod"}) and (env_values & {"staging", "stg"}):
         return "https://stage3.coresight.com"
     return "https://coresight.com"
+
+
+def macros_enabled() -> bool:
+    """Macros page, nav link and ETL scheduler — staging only until it is released.
+
+    MACROS_ENABLED=1 / 0 overrides (turn it on in production on release day, or
+    for local testing). Unset → on only when APP_ENV / ENVIRONMENT / ENV says
+    staging and nothing says production, so an unset or unknown environment hides it.
+    """
+    override = os.getenv("MACROS_ENABLED", "").strip().lower()
+    if override in ("1", "true", "yes", "on"):
+        return True
+    if override in ("0", "false", "no", "off"):
+        return False
+    env_values = {os.getenv(key, "").strip().lower() for key in ("APP_ENV", "ENVIRONMENT", "ENV")}
+    return not (env_values & {"production", "prod"}) and bool(env_values & {"staging", "stg"})

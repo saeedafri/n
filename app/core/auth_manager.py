@@ -891,22 +891,14 @@ class AuthManager:
                 except Exception:
                     pass
 
-            # DEBUG MODE BYPASS: Allow access without auth in local debug mode.
-            # Gate: APP_ENV=LOCAL and DEBUG=true only.
-            # Set LOCAL_TEST_USER_EMAIL=<email> to impersonate a specific account
-            # (e.g. mohdsaeedafri@coresight.com for admin-level testing).
-            # Never active in staging/production because APP_ENV is not "LOCAL" there.
+            # DEBUG MODE BYPASS: Allow access without auth in local debug mode
             app_env = os.getenv("APP_ENV", "").upper()
             debug_mode = os.getenv("DEBUG", "").lower() in ("true", "1", "yes")
             if app_env == "LOCAL" and debug_mode:
-                _bypass_email = (
-                    os.getenv("LOCAL_TEST_USER_EMAIL", "").strip()
-                    or "local@test.com"
-                )
                 if not st.session_state.get("authenticated"):
                     st.session_state.auth_data = {
                         "session_id": "local-debug-session",
-                        "user_email": _bypass_email,
+                        "user_email": "local@test.com",
                         "user_display_name": "Local Test User",
                         "login_at": datetime.now(timezone.utc).isoformat()
                     }

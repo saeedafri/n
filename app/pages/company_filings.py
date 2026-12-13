@@ -36,12 +36,12 @@ new_rerun_id("company_filings")
 
 from components.styles import hide_sidebar, set_page_layout
 from core.auth_manager import require_auth
-# require_auth(page="company_filings")
+require_auth(page="company_filings")
 hide_sidebar()
 from components.styles import render_styles
 from components.navigation import render_header, render_coresight_footer
 from utils.ticker_utils import validate_and_get_ticker, DEFAULT_FALLBACK_TICKER
-from utils.media_url import serve_bytes, absolute_app_url, report_oversized_embed
+from utils.media_url import serve_bytes, absolute_app_url, report_oversized_embed, embed_is_safe
 from utils.filing_units import (
     get_filing_units,
     find_filing_by_accession,
@@ -135,15 +135,37 @@ def _get_available_doc_types_for_year(ticker: str, year: str):
     empty.
     """
     year = str(year)
+    # Investor presentations / call transcripts / shareholder letters (8-K/6-K EX-99), offered
+    # after the form types for the year they were FILED in.
+    pres = _presentation_doc_types_for_year(ticker, year)
     prefetch = _prefetch_ticker_filter_data(ticker)
     if not prefetch:
-        return [dt for dt in DOCUMENT_TYPES if dt not in _TRANSCRIPT_DOC_TYPES]
+        return [dt for dt in DOCUMENT_TYPES if dt not in _TRANSCRIPT_DOC_TYPES] + pres
     index = _fiscal_year_index(ticker)
     in_year = [dt for dt in prefetch["doc_types"]
                if dt not in _TRANSCRIPT_DOC_TYPES and year in index.get(dt, {})]
-    if in_year:
-        return in_year
+    if in_year or pres:
+        return in_year + pres
     return [dt for dt in prefetch["doc_types"] if dt not in _TRANSCRIPT_DOC_TYPES]
+
+
+def _presentation_doc_types_for_year(ticker: str, year: str) -> List[str]:
+    try:
+        from utils.sec_presentations import PRESENTATION_DOC_TYPES, logged_kinds_by_year
+        kinds = logged_kinds_by_year(ticker).get(str(year), set())
+        return [label for label, kind in PRESENTATION_DOC_TYPES.items() if kind in kinds]
+    except Exception as exc:
+        log_structured_error(exc, page="company_filings", component="presentation_doc_types",
+                             operation="read", context=f"{ticker} {year}")
+        return []
+
+
+def _presentation_years(ticker: str) -> set:
+    try:
+        from utils.sec_presentations import logged_kinds_by_year
+        return set(logged_kinds_by_year(ticker))
+    except Exception:
+        return set()
 
 
 def _get_best_doc_for_year(ticker: str, year: str) -> str:
@@ -217,6 +239,7 @@ def _on_doc_type_change():
     company = st.session_state.get("cf_company_select") or st.session_state.get("cf_company", "")
     fiscal_year = st.session_state.get("cf_year_select", "") or st.session_state.get("cf_fiscal_year", "")
     cur_year = _bucket_for(company, new_doc, fiscal_year) or fiscal_year
+    log_info(f"[PAGE_FILINGS_SEL] on_doc_type_change company={company} new_doc={new_doc} year={cur_year} prev_doc={st.session_state.get('cf_doc_type')}")
 
     # Clear filing units cache when doc type changes
     try:
@@ -510,8 +533,6 @@ def _ensure_local_blob_optimized(blob_name: str, use_temp: bool = False) -> Opti
     if _blob_known_missing(blob_name):
         return None
 
-    # EDGAR_DOWNLOADS=0 (laptop): an opened filing is shown, never kept.
-    use_temp = use_temp or os.getenv("EDGAR_DOWNLOADS", "1").strip() == "0"
     if use_temp:
         import tempfile, hashlib
         _safe = hashlib.md5(blob_name.encode()).hexdigest()[:12]
@@ -3270,6 +3291,67 @@ def render_sec_html_viewer(html_path: str, highlight_fact_id: Optional[str] = No
 
 
 # =============================================================================
+# PRESENTATIONS & TRANSCRIPTS (8-K / 6-K EX-99 exhibits, read-only)
+# =============================================================================
+
+_PRESENTATION_DOC_TYPES = ("Investor Presentations", "Call Transcripts", "Shareholder Letters")
+
+
+def _render_presentation_document(company: str, doc_type: str, year: str,
+                                  item: Optional[Dict[str, Any]]) -> None:
+    """Main viewer for an investor presentation / call transcript / shareholder letter."""
+    import streamlit.components.v1 as components
+    from utils.sec_presentations import exhibit_html_with_pictures, sas_url
+
+    if not item:
+        st.info(f"No {doc_type.lower()} filed by {company} in {year}.")
+        return
+
+    head_l, head_r = st.columns([0.8, 0.2], vertical_alignment="center")
+    _exhibit = item["exhibit_type"] if item["exhibit_type"] and item["exhibit_type"] != item["label"] else ""
+    head_l.markdown(
+        f"**{html.escape(item['label'])}** &nbsp;·&nbsp; "
+        + (f"{html.escape(_exhibit)} to " if _exhibit else "")
+        + f"{html.escape(item['form_type'])} filed {html.escape(item['filing_date'])} &nbsp;·&nbsp; "
+        f"<code>{html.escape(item['document'])}</code>",
+        unsafe_allow_html=True,
+    )
+
+    if item["ext"] == ".pdf":
+        pdf_url = sas_url(item["blob"], content_type="application/pdf")
+        if not pdf_url:
+            st.error("This document could not be loaded from storage.")
+            return
+        head_r.link_button("Open PDF in new tab", pdf_url, use_container_width=True)
+        components.iframe(pdf_url, height=900)
+        return
+
+    with st.spinner("Loading document..."):
+        doc = exhibit_html_with_pictures(item["blob"])
+    if not doc:
+        st.error("This document could not be loaded from storage.")
+        return
+    # Same transport as the filing viewer: register on /media every run, then a small loader
+    # fetches it and writes it into the frame (/media serves HTML as octet-stream).
+    url = serve_bytes(doc.encode("utf-8"), "text/html; charset=utf-8", item["document"],
+                      page="company_filings", for_download=False)
+    if url:
+        components.html(
+            '<!doctype html><html><body style="margin:0"><script>'
+            f'fetch({json.dumps(absolute_app_url(url))}).then(function(r){{return r.text();}})'
+            '.then(function(t){document.open();document.write(t);document.close();})'
+            '.catch(function(e){document.body.textContent="Could not load the document: "+e;});'
+            '</script></body></html>',
+            height=900, scrolling=True,
+        )
+    elif embed_is_safe(len(doc.encode("utf-8"))):
+        components.html(doc, height=900, scrolling=True)
+    else:
+        report_oversized_embed(len(doc.encode("utf-8")), "presentation", page="company_filings")
+        st.error("This document is too large to show here.")
+
+
+# =============================================================================
 # MAIN PAGE
 # =============================================================================
 
@@ -3345,7 +3427,8 @@ def main():
     # ═══════════════════════════════════════════════════════════════════════
     _step6_start = _perf_time.time()
 
-    _companies_list = get_companies()
+    from core.company_scope import filter_ticker_pairs
+    _companies_list = filter_ticker_pairs(get_companies())
     _step6_elapsed = _perf_time.time() - _step6_start
 
 
@@ -3382,6 +3465,11 @@ def main():
     _url_year_is_bucket = bool(_url_accession and _url_filing_unit)
     _active_ticker = st.session_state.get("active_ticker", "")
 
+
+    # A restricted user must not reach an out-of-scope company by URL.
+    if _url_ticker:
+        from core.company_scope import require_company_access
+        require_company_access(_url_ticker)
 
     _validated_ticker, _was_fallback = validate_and_get_ticker(
         url_ticker=_url_ticker if _url_ticker else None,
@@ -3560,7 +3648,8 @@ def main():
         # Year values are FISCAL years (what the header and PDF name show); the storage
         # bucket each (doc type, fiscal year) lives in is looked up, never shown.
         _year_index = _fiscal_year_index(company)
-        available_years = _sorted_years({fy for years in _year_index.values() for fy in years}) or ["2025"]
+        available_years = _sorted_years({fy for years in _year_index.values() for fy in years}
+                                        | _presentation_years(company)) or ["2025"]
         _cur_year = st.session_state.get("cf_year_select")
         if _cur_year not in available_years:
             _cur_year = (st.session_state.get("cf_fiscal_year")
@@ -3602,6 +3691,7 @@ def main():
         # DROPDOWN #3: Filing Unit Selection (ONLY for 8-K and 6-K)
         # ═══════════════════════════════════════════════════════════════════
         filing_unit = ""  # Default for non-8-K/6-K docs
+        presentation_item = None  # set when doc_type is a presentation / transcript / letter
         if doc_type in FILING_UNIT_DOC_TYPES:
             _dd_filing_unit_start = _perf_time.time()
 
@@ -3646,6 +3736,32 @@ def main():
                     filing_unit = ""
             _dd_filing_unit_render_elapsed = _perf_time.time() - _dropdown_render_start
             _dd_filing_unit_total_elapsed = _perf_time.time() - _dd_filing_unit_start
+
+        # Investor presentation / transcript / letter: the 4th box picks the document.
+        # Options are the display strings themselves (no format_func, see the Year box).
+        elif doc_type in _PRESENTATION_DOC_TYPES:
+            from utils.sec_presentations import fiscal_period_label, items_for
+            with st.spinner("Loading documents..."):
+                _pres_items = items_for(company, doc_type, _cur_year)
+            _pres_by_label: Dict[str, Dict[str, Any]] = {}
+            for _it in _pres_items:                       # newest first
+                _lbl = f"{_it['filing_date']} · {_it['label']}"
+                _fp = fiscal_period_label(company, _it["filing_date"])
+                if _fp:
+                    _lbl = f"{_fp} · {_lbl}"
+                if _lbl in _pres_by_label:
+                    _lbl = f"{_lbl} ({_it['document']})"
+                _pres_by_label[_lbl] = _it
+            _pres_opts = list(_pres_by_label)
+            if _pres_opts and st.session_state.get("cf_pres_doc_select") not in _pres_opts:
+                st.session_state["cf_pres_doc_select"] = _pres_opts[0]
+            with f4:
+                if _pres_opts:
+                    _pres_choice = st.selectbox("Document", options=_pres_opts, key="cf_pres_doc_select")
+                    presentation_item = _pres_by_label.get(_pres_choice)
+                else:
+                    st.selectbox("Document", options=["None on file"], disabled=True,
+                                 key="cf_pres_doc_none")
 
 
         # ═══════════════════════════════════════════════════════════════════
@@ -3767,6 +3883,20 @@ def main():
         # No change - user likely just switched dropdowns without changing actual filing
         pass
 
+
+    # Presentation / transcript / letter: no metrics or search for these, full-width viewer.
+    if doc_type in _PRESENTATION_DOC_TYPES:
+        try:
+            _render_presentation_document(company, doc_type, fiscal_year, presentation_item)
+        except Exception as _pres_exc:
+            log_structured_error(_pres_exc, page="company_filings", component="presentation_viewer",
+                                 operation="render", context=f"{company} {doc_type} {fiscal_year}")
+            st.error("This document could not be shown right now.")
+        _cf_loading_hint.empty()
+        render_coresight_footer(full_width=True, stick_to_bottom=True)
+        log_render_complete("company_filings", _perf_time.time() - main_start)
+        _tracker.finish()
+        return
 
     # =======================================================================
     # MAIN CONTENT - TWO COLUMN LAYOUT

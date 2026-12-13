@@ -1,0 +1,66 @@
+{
+  "started_at_utc": "2026-11-06T14:42:22.177069+00:00",
+  "requested_scope": "FRED failed-dataset retry only",
+  "database": "coresight_market_data_stg",
+  "baseline_run_ids": {
+    "fred": 109
+  },
+  "before_datasets": [
+    {
+      "code": "FRED",
+      "name": "FRED - Federal Reserve, Treasury and licensed series",
+      "series_count": 41,
+      "observation_count": 22674,
+      "first_period": "1919-01-01",
+      "last_period": "2026-11-01",
+      "last_loaded_at": "2026-11-05 16:01:20",
+      "last_status": "failed",
+      "source_url": "https://fred.stlouisfed.org/",
+      "content_signature": "d3dfa728c441d1756060c6958a0330f6b1f953c3de99b82a966adc7e5c4a8a61",
+      "source": "fred"
+    }
+  ],
+  "fallback_auth_without_environment": "passed",
+  "status": "succeeded",
+  "deployment_scope": "local MIP package writing staging; Linux awaits code push",
+  "verified_at_utc": "2026-11-06T14:45:57.960838+00:00",
+  "fred_runs": [
+    {
+      "run_id": 110,
+      "status": "loaded",
+      "started_at": "2026-11-06 14:42:53",
+      "finished_at": "2026-11-06 14:43:16",
+      "rows_parsed": 22675,
+      "rows_inserted": 1,
+      "rows_updated": 2,
+      "rows_deleted": 0,
+      "message": null
+    }
+  ],
+  "owned_fred_run_id": 110,
+  "stored_observations": 22675,
+  "stored_series": 41,
+  "first_period": "1919-01-01",
+  "last_period": "2026-11-01",
+  "dataset_status": "loaded",
+  "new_observations": 1,
+  "revised_observations": 2,
+  "deleted_observations": 0,
+  "revision_ledger_counts": {
+    "update": 2
+  },
+  "smtp_accepted_at_utc": "2026-11-06T14:43:45.140371+00:00",
+  "email_subject_status": "SUCCESS \u00b7 DATA UPDATED",
+  "inbox_delivery_verified": false,
+  "profile_artifact": "outputs/macros-performance/20261106T144222.301056Z-fred-recovery-fallback.json",
+  "wall_seconds": 83.190574,
+  "sampled_peak_rss_mib": 135.531,
+  "tests": {
+    "source_regressions": 86,
+    "mip_package": 9,
+    "scheduler": 24,
+    "activation": 6,
+    "recovery": 8
+  },
+  "linux_new_code_deployed": false
+}

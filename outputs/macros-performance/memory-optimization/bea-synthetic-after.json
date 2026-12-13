@@ -1,0 +1,15 @@
+{
+  "mode": "after",
+  "rows": 1000000,
+  "series": 5000,
+  "source_bytes": 24013289,
+  "seconds": 2.4115902080011438,
+  "process_peak_mib": 145.546875,
+  "prepared_sha256": "2e37c45dd86a2b4a06d56342c08b49afdabc3498f6f780c5733947b55619ba2a",
+  "stats_sha256": "137b5d1a98e80ec01283695c82522be852249013afe9598ba830c06525c969e3",
+  "scope": "synthetic1M BEA monthly parser+growth+fingerprints+stats; no DB/network/email",
+  "configuration": {
+    "partitions": 64,
+    "parse_rows": 50000
+  }
+}

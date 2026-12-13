@@ -1,0 +1,53 @@
+{
+  "repository": "/Users/mohdsaeedafri/All-Code-Base/MIP-STG",
+  "local_scheduler_label": "com.coresight.macros-scheduler",
+  "old_local_agency_jobs_retired": true,
+  "next_jobs": [
+    {
+      "sources": [
+        "bls"
+      ],
+      "when_IST": "2026-11-05T19:02+05:30"
+    },
+    {
+      "sources": [
+        "fred"
+      ],
+      "when_IST": "2026-11-05T19:32+05:30"
+    },
+    {
+      "sources": [
+        "census",
+        "bls",
+        "bea",
+        "fred"
+      ],
+      "when_IST": "2026-11-05T21:30+05:30"
+    },
+    {
+      "sources": [
+        "bls"
+      ],
+      "when_IST": "2026-11-06T19:02+05:30"
+    },
+    {
+      "sources": [
+        "fred"
+      ],
+      "when_IST": "2026-11-06T19:32+05:30"
+    }
+  ],
+  "daily_guard": "11:00 America/New_York; currently21:30IST",
+  "fred_api_authenticated": true,
+  "bls_head_status": 200,
+  "smtp_authenticated": true,
+  "automated_startup_run_succeeded": true,
+  "completion_recorded_after_smtp_acceptance": {
+    "run_id": "acb4bab9-e242-4b9f-aec2-003ed99a05d5",
+    "sent_at": "2026-11-05T11:41:14.790076+00:00"
+  },
+  "recipient": "mohdsaeedafri@coresight.com",
+  "report_base_url": "https://marketdata-stg.coresight.com",
+  "azure_deployment_verified": false,
+  "azure_limitation": "Azure CLI unauthenticated; public staging DNS unresolved from this session. No remote settings changed."
+}

@@ -1,0 +1,30 @@
+{
+  "label": "normal-due-no-email",
+  "measured_command_module": "macros.pipeline",
+  "python": "3.12.11",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "physical_memory_bytes": 17179869184,
+  "profile": "DWH",
+  "database": "coresight_market_data_stg",
+  "notification_state": "Existing US-census-ETL shared pipeline lock directory",
+  "configuration_mutated": false,
+  "scheduler_installed": false,
+  "excluded": [
+    "Email baseline/final snapshots",
+    "Email generation and SMTP",
+    "Full rebuild or forced refresh",
+    "Database server RSS",
+    "Other application/ETL processes"
+  ],
+  "note": "The normal run retains source/stale gating, source validation, revision and deletion handling, and existing advisory locks. Census calendar refresh may fall back to stored data; inspect stdout for the observed result.",
+  "file_sha256": {
+    "scripts/profile_macros_pipeline.py": "7dfad96139a3ffbece677d0efd31735961c1411e7bdf28a5e75f2d2337ee6fb1",
+    "macros/pipeline.py": "4a754b35561211dcb53cbf4ab1a1fc724a60bdb879905acbeb46781d3d9842b8",
+    "macros/census_etl.py": "2691fde5e4df356879b81b4fc3c9ca7aaa8f14261f8e755ea20b7608393d11ae",
+    "macros/bls_etl.py": "e171ccde8a9431012068152a411a3f561a1cbc874e2f3d8af48a8f053bc043df",
+    "macros/bea_etl.py": "4ec0210dc07a903cf5ab34a61c95a276f4cb722cf6c89ecae99738105f3f7fc7",
+    "macros/fred_etl.py": "a2f9460486d2454ebf741a68eaca2ff8d7e267cc7e5b623c7cbaf9b1afc8e010",
+    "macros/config.py": "c3b6f603b2bcaf52a2bb02d35cd906a3d91a04c27f20c4e94afdeba3d58dde45",
+    "macros/sync-manifest.json": "479bdf585346ae74651410a89629c3f605437398ac0be84df7f041c514bda234"
+  }
+}

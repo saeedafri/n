@@ -1,0 +1,19 @@
+2026-11-05 16:16:37,664 ERROR Calendar refresh failed; continuing with the stored calendar
+Traceback (most recent call last):
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1268, in run_scheduled
+    refresh_calendar(conn)
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1222, in refresh_calendar
+    releases = fetch_release_calendar()
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1212, in fetch_release_calendar
+    retail, _ = download(RETAIL_SCHEDULE_URL, "html")
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 412, in download
+    raise SourceError(f"Giving up on {url} after {attempts} attempts: {last_error}")
+macros.census_etl.SourceError: Giving up on https://www.census.gov/retail/release_schedule.html after 5 attempts: HTTP 500
+2026-11-05 16:16:38,460 INFO Nothing released or stale
+2026-11-05 16:16:42,377 INFO Nothing released or stale
+2026-11-05 16:16:46,596 INFO Nothing released or stale
+2026-11-05 16:17:10,502 INFO Release calendar refreshed: 57 dataset releases
+2026-11-05 16:17:11,333 INFO Nothing released or stale
+run: 4/4 ok in 115s

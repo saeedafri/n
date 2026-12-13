@@ -1,0 +1,297 @@
+{
+  "scope": "all13publishedLAdatafiles+realseries/mappingmetadata;cachereplayonly;allsourceobservations/series;noDB/network/SMTP;IDsassigneddeterministicallyfromrealseriesregister",
+  "version": "before",
+  "source_module_sha256": "3c369a5fa22ab2309a5f71dd548d58c2e5b7bb78b95945d318430c425df41ddc",
+  "helper_sha256": "1e42b6e6796eca5f60eabebe07417893b7149abd4cfc79700edde744363c4f10",
+  "input_manifest_sha256": "d5b38a4d90003830f233d0682fbc7b38bcbebc8869bd9c27a3332d7f956fdc72",
+  "input_bytes": 884670186,
+  "input_rows": 16082998,
+  "canonical_rows": 15665539,
+  "partitions": 32,
+  "series_row_sha256": "aa04aa8c676de215618114dd01359ed9d15b6f769c9a97d5fba433d3e2e1f9d8",
+  "series_growth_sha256": "35cbd9fb7179ccdd1d83aaca5f2a3a534f575c5997c03283101bbbc134241728",
+  "metadata_series": 33985,
+  "observed_series": 33985,
+  "metadata_sha256": "2a46b9f94100f2d1e04baceba03317424fe58bf2412af5926b2d83c39c7e9b2d",
+  "stats_sha256": "bc6d3da959dfab23523551f5f06d283cf44ee74d281ccd419353d7e3b9a0323c",
+  "growth_seconds": 4.65018204199805,
+  "fingerprint_seconds": 1.796987083998829,
+  "stats_seconds": 1.1607707499970275,
+  "metadata_seconds": 0.4827480000021751,
+  "parse_seconds": 8.635032333000709,
+  "timed_core_stage_seconds": 16.72572020899679,
+  "processing_seconds": 16.749940125002468,
+  "parser_chunk_rows": null,
+  "verification_seconds": 3.1028833749987825,
+  "wall_seconds": 19.852824666999368,
+  "processing_peak_rss_mib": 3582.4375,
+  "overall_peak_rss_mib": 3611.171875,
+  "python": "3.12.11",
+  "pandas": "3.0.6",
+  "numpy": "2.5.3",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "buckets": [
+    {
+      "bucket": 0,
+      "rows": 526243,
+      "row_sha256": "73a6cbc8851e4c21df7f3fc60045193482ccef130984bd994b549eb70421e4cc",
+      "growth_sha256": "35441b313e4b29222fdb00ff3930d31e21499c519a4cf51d29cf9052c8ffff76",
+      "chunks": 40885,
+      "chunk_sha256": "4a06eaca58fc7a554b64cc6509162f536092770d27d38c9ddebf1092d14d5fc8"
+    },
+    {
+      "bucket": 1,
+      "rows": 487978,
+      "row_sha256": "099927515b3b5fec0badea4e37c208948d255664030536b7a361bd32ac809d07",
+      "growth_sha256": "534b98ff670b83167a93b81c7aad70c582b324e863dd8458ed5cc606c99953d5",
+      "chunks": 37913,
+      "chunk_sha256": "7258336cc9efc23320e19b501010ed1843ecdc07655e62388b9a8695c6bd9c6a"
+    },
+    {
+      "bucket": 2,
+      "rows": 470247,
+      "row_sha256": "b278956b01f86e26e5dd819d39c9def9030b146f4d651d491a4d17996e290d1b",
+      "growth_sha256": "31237d3f07bbb9ecb67fbf9891452362115348887b943edf242025cc75fee3d5",
+      "chunks": 36523,
+      "chunk_sha256": "453fbf75670fbe7cff6f7411ee7c514fc0c3674a27ce69ac14e38f26ebf07877"
+    },
+    {
+      "bucket": 3,
+      "rows": 472311,
+      "row_sha256": "8cb26b733091dbf1fa45db1c0e07e27b8c8da687c1893408a6c3faa2371ae2fc",
+      "growth_sha256": "306b5f7309e19697344e32aca886ffdcc7cccf13497e5adf15e370723ef921fd",
+      "chunks": 36684,
+      "chunk_sha256": "d74711e9aa3b0acdda961fe11406facb741588b6a1a7dfb5c69692b2203632a4"
+    },
+    {
+      "bucket": 4,
+      "rows": 483927,
+      "row_sha256": "5eba69851a2cc2599bf77e75f502d35af9738b6a35f685b5bcc0c3ffa39d8c3e",
+      "growth_sha256": "57f3f944e0e6217242cadcdc17884ed0296f664fe4d99c406deb75cad464573a",
+      "chunks": 37604,
+      "chunk_sha256": "2b770a2b6b25481d3e4bee26aefacf12d40d062e0f16e98c6f98c3c302b516e5"
+    },
+    {
+      "bucket": 5,
+      "rows": 475141,
+      "row_sha256": "ea6c306ea669228f014403c7099066b5a3a627be13de096e2dab6b5ab3a7842d",
+      "growth_sha256": "f115e0e7b799baac25aa0b886e000f0fd1d0c8b782de5bd9f0d6d67212404175",
+      "chunks": 36901,
+      "chunk_sha256": "90add27820837ea3da9ff9365a308ff7d885d957b5c86b525df932ac969533eb"
+    },
+    {
+      "bucket": 6,
+      "rows": 499692,
+      "row_sha256": "018a316484f918e0ab0b21e003b7088f9620834fcdab264ffeb8acadde87701c",
+      "growth_sha256": "1596fde431b7ecd75335503e9da620a91e647d6b83a3d007b6b636033cebefb8",
+      "chunks": 38823,
+      "chunk_sha256": "5c7d612ebfe8769b9f0528b887b34484e2108673341364a2a54805589e3f1f7f"
+    },
+    {
+      "bucket": 7,
+      "rows": 488994,
+      "row_sha256": "d380182f7d91d257b4d9a4d32cbd7756b7d200aa49ef93474bf1cbe7dbed9c8c",
+      "growth_sha256": "ee8b3f254e281b934c9475decb1899c6e1cc66ad8b13b2072f7f254611abea71",
+      "chunks": 38018,
+      "chunk_sha256": "0913078a63c3d5f642da204017c50fb35ea90fc2501af28482c25343d81baf9d"
+    },
+    {
+      "bucket": 8,
+      "rows": 496657,
+      "row_sha256": "24d1ac77dbacf4f068601e1630df998fc37602e4296fe9422eec33251a24c666",
+      "growth_sha256": "d16c1424a624fe4d5ea76f40a928073dc4794f0394c29dd4d6abc4e8186cb258",
+      "chunks": 38596,
+      "chunk_sha256": "f89ee877a123d8b3be8a2724365b4074db37963e576c6fa8866059cb2aec34e4"
+    },
+    {
+      "bucket": 9,
+      "rows": 480150,
+      "row_sha256": "8f3843f30417eea759c5abb6a118d0b5a47458a96ab396a0ec16a8b94945db2d",
+      "growth_sha256": "fe3e692a07cbfeaf0a903d2f672bb77423b7c1ccb28ed604e0ee7112da024938",
+      "chunks": 37300,
+      "chunk_sha256": "aaaffc0dacdc11b6e2deb4565d6c1c89dc0499ed51e0e6c87b65289c40f2020f"
+    },
+    {
+      "bucket": 10,
+      "rows": 480477,
+      "row_sha256": "0547f7aef68d715003c4f969738ebe66f84e59bf65784f8c9db5f3dd2f2507f1",
+      "growth_sha256": "d5042e198bd4375068965671cbcbdda059f146694fc125be0da742772de57a00",
+      "chunks": 37345,
+      "chunk_sha256": "161d4974f00d34506a788f15f395c75bc7cb738108bf96fb948b5fb9aea9c099"
+    },
+    {
+      "bucket": 11,
+      "rows": 479354,
+      "row_sha256": "6c0f40ce83084dc71de15a1bbf99943281f4ecab1bdfe38f57130a517ee6c73d",
+      "growth_sha256": "df05da6e745511de69479b6b3982927f9a59d2cbd396bb96ff8947dc0e3a5f20",
+      "chunks": 37231,
+      "chunk_sha256": "cbc5ba38465234c71154c8303d4a62851046e513d10ed54e87b8f3a16a49796d"
+    },
+    {
+      "bucket": 12,
+      "rows": 480418,
+      "row_sha256": "443a4108292f2d84a761211d6d78727ae0edf1c4b261caa9f7d1a85f8b685c04",
+      "growth_sha256": "863800ec0d6019447c139c7acb7729abc10922807f9fad6a4878fec75f0a8830",
+      "chunks": 37315,
+      "chunk_sha256": "0e12a83eec6a6e14d738f3207a32875d733f4046f23e783480598cb1fd63d797"
+    },
+    {
+      "bucket": 13,
+      "rows": 464511,
+      "row_sha256": "16a7ba9825af20263a8c00f3f83ce636d2594887d843a0804d80af36672c2bb7",
+      "growth_sha256": "013e54daf488ade6489cf99a4d6eab828ab0c5d6360780e9e497a48589e0d5b0",
+      "chunks": 36081,
+      "chunk_sha256": "828abc48d4cef1cdc1494b68daa0ef55094310ccc3a3ced54a5f4d8a38aa786f"
+    },
+    {
+      "bucket": 14,
+      "rows": 505576,
+      "row_sha256": "188ceea2f9e2459e07cf91eaac70845048bb11679081af32026b949d287dd716",
+      "growth_sha256": "8bee22388a45f6a7028dcee5a0a1d922f71f309086638b51308ff60d76b7a68e",
+      "chunks": 39256,
+      "chunk_sha256": "7edab82b8bf3ec678b16afbb2b8f514d117dd5001eed18e7c36af3cb735ba9f9"
+    },
+    {
+      "bucket": 15,
+      "rows": 476383,
+      "row_sha256": "6572f658638cc554db4f2efca0316e2e77760c2cfb5e3e1721a34f365f2670d1",
+      "growth_sha256": "ef3287a96c07f01772640ce7761f290c02a343faa69184e924763726436c1793",
+      "chunks": 37022,
+      "chunk_sha256": "c441095103a1f75af494bb0f58ec63d5d553860e727d696cb248541f4f72c17b"
+    },
+    {
+      "bucket": 16,
+      "rows": 497024,
+      "row_sha256": "d7d1b581c48951932ecb784c867bd9703e4066344fb5fb9ad133580f31c47da6",
+      "growth_sha256": "9e4698304cd1cc8c75e677478c412f9288c79b8b1ceb07ec3fc455130dadf1d7",
+      "chunks": 38602,
+      "chunk_sha256": "6a32657006d4ca510f1335514d8dffd1dc917d4c0ee917f0db883a9543e45cc2"
+    },
+    {
+      "bucket": 17,
+      "rows": 495800,
+      "row_sha256": "b841808e7677ce3b6ee3cca1b6ec7de9983a2ebfb8b5984b8de7ff6075baf324",
+      "growth_sha256": "671ee53ad221d041d55dccfd248209ae9dd0315b7b47d9a797044e31ad64b01e",
+      "chunks": 38515,
+      "chunk_sha256": "a17a37afd2e0c3524e03620193576f76c6b4b7aadfd7f9f407ed588443e4151a"
+    },
+    {
+      "bucket": 18,
+      "rows": 473447,
+      "row_sha256": "6ff3eeb1fb6cf45ec200b432830c6d16dd0a6cf38c1f2cc792ab787470dc0ff8",
+      "growth_sha256": "9d2ce530e8a0c6c808f015c0c84f8122ca5a4fd0f8ef8f4e9d06cf1b59fef27f",
+      "chunks": 36786,
+      "chunk_sha256": "d3ff4f70b572df5cbae952a9d6b5f2f0d82f88384cf1311cf0e12a29de438989"
+    },
+    {
+      "bucket": 19,
+      "rows": 477845,
+      "row_sha256": "5c83e6712fc7f9ddc5db22ffbfb4486f6004df43b0a69ffaf12e996b761f4032",
+      "growth_sha256": "30b06fae42b140354824cada538b179d8cc8e0bdeb4998a7c2b0f2d94196f291",
+      "chunks": 37110,
+      "chunk_sha256": "e444e1cda2497d74182aad809305a4c6ff890f62ef73043e3ade9b4c0d93e447"
+    },
+    {
+      "bucket": 20,
+      "rows": 490352,
+      "row_sha256": "d37ce6f1d2a5818cde746a3bba8589dfca673b0649b49cc19380af31ac66d504",
+      "growth_sha256": "bcee3b2f0123e89471e4e1234a1d542535c3112939d8175cde0112e241a83d27",
+      "chunks": 38100,
+      "chunk_sha256": "82153263c792521b245875af8e5ae50fcf211ac24b83f77130b9fec18c8216ee"
+    },
+    {
+      "bucket": 21,
+      "rows": 495204,
+      "row_sha256": "4b85c1526ee2d1a1415658c3bf6e00fc1ec169b4be1797dac553465d43a602e2",
+      "growth_sha256": "2d4fc7ae63b2ab1a4aa4a25bb6a40f29181d5ef50d0bb18a35817039b1ce4605",
+      "chunks": 38464,
+      "chunk_sha256": "1f8f236038d4fb569c9e8d689e18bd371347e98a4540402885937305c432978a"
+    },
+    {
+      "bucket": 22,
+      "rows": 479757,
+      "row_sha256": "58af6a314d2573761d1aea5c132430eef74a7d2b1ba790c5b831a74981a3a5da",
+      "growth_sha256": "9acbba92423357e34c1ed8b2a1172161408883b506afa54b0130c70f35de4f1f",
+      "chunks": 37287,
+      "chunk_sha256": "9e51f137e02472ce152a1726b4f366cabdb138d665376c964973a7b5675cdd7e"
+    },
+    {
+      "bucket": 23,
+      "rows": 503135,
+      "row_sha256": "80743fe9a7056ba3c3a1849f3bbbe30e0f85791e47a267a3797dfbbd1a8fff0e",
+      "growth_sha256": "f80b797401303136c97fd37fd3f3b8f7040a7b3b7af1229bf8df26b00577d81f",
+      "chunks": 39087,
+      "chunk_sha256": "8a0bec743f51c98c42fad153f44a6b5038669a84c64e91c4f3bca53bc7220a11"
+    },
+    {
+      "bucket": 24,
+      "rows": 507476,
+      "row_sha256": "a55215f0381bb6f47c86120b8b4b8af1478e69bbe05a3fd792f5b8b975735dbe",
+      "growth_sha256": "87232fadf9aacf388b4d5f6c3081a63940f97688900ee64024a19959e77404ed",
+      "chunks": 39411,
+      "chunk_sha256": "2e1c5f56c99d3532dc21fa3d63c980a44f48b85be5826d6b799c4e5ed9227419"
+    },
+    {
+      "bucket": 25,
+      "rows": 481886,
+      "row_sha256": "bdf0a32989b0e8d28a5b51c4ed06eb0eb1b3f062e86efb65cae8e82f0595c404",
+      "growth_sha256": "db17e52ae377108123da35b4bcce35d9d5324c042a4906848f5bdeff9a358a29",
+      "chunks": 37436,
+      "chunk_sha256": "a3be1486dc2332d48cb0b6a3955ba160fa3cfe25fb81bfe2a51bcf7c337420f2"
+    },
+    {
+      "bucket": 26,
+      "rows": 491910,
+      "row_sha256": "2cb0ed1025a3031a3b2221480fc78e7eecaa211eb0935fa1348c8d679b464166",
+      "growth_sha256": "1988b9974eca88664a2ef432e9daf29235fe5bdede18e17536cca2aa82651f62",
+      "chunks": 38242,
+      "chunk_sha256": "7adac0af47363285661c4c4cfc6e418f6a9785b7472df6484d81adc74b18f3de"
+    },
+    {
+      "bucket": 27,
+      "rows": 469968,
+      "row_sha256": "bdcfc955d9fe565da82ecbae0a8ccbe44924fddcb7418cb0dfd93b984e57823a",
+      "growth_sha256": "2d42a10ed6b49646c24573ce4265bd602f443fc1082324e57d4f92c548752942",
+      "chunks": 36514,
+      "chunk_sha256": "a0ea80ab8676943acff816e936a9ccfcca8b5e6e6f18e62fe9a10892eddc1dae"
+    },
+    {
+      "bucket": 28,
+      "rows": 507156,
+      "row_sha256": "a38f0a719aa1a7f58c9c92884bca9848493113542c77fbcc24cfe8044b4c34a9",
+      "growth_sha256": "febe3a15671ff206e1165aa71d6ad74119d033ed827d481f969e23bf0785527f",
+      "chunks": 39395,
+      "chunk_sha256": "2f8775595ace338541878c727201a81c1558e7398fdcbce2f723d08ba7bbdfa8"
+    },
+    {
+      "bucket": 29,
+      "rows": 514840,
+      "row_sha256": "9099de2ef7ed30abea076ca94801c7102476a12e5d2627508edef030212bbc0b",
+      "growth_sha256": "28717a45232929cc880a33ca8d7874af08f6a70daf89f16408fd541b99c5d6e6",
+      "chunks": 39998,
+      "chunk_sha256": "d472ab7b8c25028ac51a7b00d94ab68fef36f8fe7b00f84619128ec92db2b452"
+    },
+    {
+      "bucket": 30,
+      "rows": 502003,
+      "row_sha256": "d8aba37cc9220bf4f1f8c3cf720709233b68567340dbcf995714fe4796ae4bc3",
+      "growth_sha256": "8f1d2571e18fc2397fb3fd6ebf06522916e3fb5d8aa1291180c08102d5dfb0ea",
+      "chunks": 38995,
+      "chunk_sha256": "e39335b289baf89d1631424eb68c54f2f7842b488c39a5fa2d51b851e2545e8a"
+    },
+    {
+      "bucket": 31,
+      "rows": 509677,
+      "row_sha256": "bd0fb8c98669ae1dc79f6f38debd296cc5faeba14340b90c9e72cbbaa2cc1944",
+      "growth_sha256": "b80521942713b82585141d1415f118008bf9e49353df56d7980adcd2312e02eb",
+      "chunks": 39592,
+      "chunk_sha256": "91137bbaebaf4e12449973e6fd305306a026e2ffce4235353b55b169eed085b0"
+    }
+  ],
+  "limits": [
+    "No realdatabaseIDmaporoldfingerprintquery;emptyoldchunksmeansallchunksfingerprinted",
+    "ProcessingtimeexcludesdownloadandDBmerge,includeslocalpartitionIO",
+    "Beforeprocessingpeakcapturedbeforechecksumverification;afterchecksumsinterleavedwithpartitionsandthereforeincludedinitspeak",
+    "MetadataandcanonicalrowdigestsuseSHA256ofpandas64bitrowhashbytesinexactkeyorderperbucket"
+  ]
+}

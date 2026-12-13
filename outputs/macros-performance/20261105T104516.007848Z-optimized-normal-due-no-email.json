@@ -1,0 +1,38 @@
+{
+  "label": "optimized-normal-due-no-email",
+  "started_at_utc": "2026-11-05T10:45:16.008205+00:00",
+  "command": [
+    "/Users/mohdsaeedafri/All-Code-Base/US-census-ETL/.venv/bin/python",
+    "-m",
+    "macros.pipeline",
+    "--env-file",
+    "/Users/mohdsaeedafri/Code-Base/Modular-Code/.env",
+    "--skip-email",
+    "run"
+  ],
+  "cwd": "/Users/mohdsaeedafri/All-Code-Base/MIP-STG",
+  "sample_interval_seconds": 0.25,
+  "stdout_log": "outputs/macros-performance/20261105T104516.007848Z-optimized-normal-due-no-email.stdout.log",
+  "status": "succeeded",
+  "completed": true,
+  "limitations": [
+    "Sampled process-tree RSS can miss peaks shorter than the sampling interval.",
+    "Summed RSS counts shared pages once per process; this is not unique physical memory.",
+    "The profiler process, database server, OS cache and unrelated jobs are excluded from sampled RSS.",
+    "ru_maxrss is reported separately, with Darwin bytes and Linux KiB normalized to bytes.",
+    "Runtime describes this command and due datasets only; it does not establish full rebuild cost."
+  ],
+  "exit_code": 0,
+  "direct_child_ru_maxrss_bytes": 121520128,
+  "direct_child_user_cpu_seconds": 0.83085,
+  "direct_child_system_cpu_seconds": 0.23415,
+  "finished_at_utc": "2026-11-05T10:47:12.035072+00:00",
+  "wall_seconds": 116.026703,
+  "sampled_process_tree_peak_rss_bytes": 121487360,
+  "sampled_process_tree_peak_rss_mib": 115.859,
+  "sampler": "ps",
+  "samples": 425,
+  "sampling_errors": [],
+  "wrapper_children_ru_maxrss_bytes": 121520128,
+  "wrapper_children_rusage_note": "Includes profiler helper subprocesses such as ps; not summed process-tree RSS."
+}

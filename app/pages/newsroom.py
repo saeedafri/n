@@ -22,9 +22,9 @@ import math
 from components.styles import hide_sidebar, set_page_layout, render_styles, COLORS, TYPOGRAPHY, SPACING
 from core.auth_manager import require_auth, get_current_user
 
-# require_auth(page="newsroom")
+require_auth(page="newsroom")
 hide_sidebar()
-from components.navigation import render_header, render_coresight_footer
+from components.navigation import render_header, render_coresight_footer, render_platform_heading
 from data.models import NewsArticle, TickerSentiment
 from data.repository import NewsRepository, CompanyRepository, _format_company_name
 from data.watchlist_service import get_user_watchlists, get_watchlist_companies
@@ -530,7 +530,8 @@ def get_company_name_map() -> dict:
     try:
         if 'company_name_map' not in st.session_state:
             from data.repository import CompanyRepository
-            companies_map = CompanyRepository.get_companies_map()
+            from core.company_scope import filter_company_map
+            companies_map = filter_company_map(CompanyRepository.get_companies_map())
             st.session_state.company_name_map = {
                 ticker: _format_company_name(c['name_coresight'])
                 for ticker, c in companies_map.items()
@@ -1174,13 +1175,7 @@ def render_page():
 
     # ── Page title ───────────────────────────────────────────────────────────
     with tracker.step("PAGE_TITLE"):
-        st.markdown("""
-        <div style="margin: 24px 0; animation: nwsPageEntry .3s ease-out;">
-            <div style="font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: 24px; color: #d62e2f; letter-spacing: 1px;">CORESIGHT BUSINESS INTELLIGENCE PLATFORM</div>
-            <div style="font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: 28px; color: #323232;">News Results</div>
-        </div>
-        <style>@keyframes nwsPageEntry{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}</style>
-        """, unsafe_allow_html=True)
+        render_platform_heading("News Results")
 
     # ── Restore category from localStorage into URL query param ───────────────
     with tracker.step("LOCALSTORAGE_RESTORE"):

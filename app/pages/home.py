@@ -13,7 +13,7 @@ import time as _perf_time
 
 new_rerun_id("home")
 
-# require_auth(page="home")
+require_auth(page="home")
 hide_sidebar()
 
 # =============================================================================
@@ -49,7 +49,6 @@ except Exception as _exc:
 # lambda did a linear scan of COMPANIES inside it.
 _COMPANY_OPTIONS = [c[0] for c in COMPANIES]
 _COMPANY_NAME_MAP = {c[0]: c[1] for c in COMPANIES}
-SECTORS = ["Apparel & Footwear", "Department Stores", "Discount Stores", "Luxury Goods"]
 
 def main():
   _page_start = _perf_time.perf_counter()
@@ -59,8 +58,6 @@ def main():
     _t0_page = _time.perf_counter()
     if 'home_company' not in st.session_state:
         st.session_state.home_company = None
-    if 'home_sector' not in st.session_state:
-        st.session_state.home_sector = SECTORS[0]
 
     st.markdown("""
     <style>
@@ -80,8 +77,7 @@ def main():
     }
 
     /* Card wrapper - gray background for columns */
-    [data-testid="stColumn"]:nth-of-type(2) > div,
-    [data-testid="stColumn"]:nth-of-type(3) > div {
+    [data-testid="stColumn"]:nth-of-type(2) > div {
         background-color: #EBEBEB !important;
         border-radius: 8px !important;
         padding: 8px 16px 28px 16px !important;
@@ -155,16 +151,22 @@ def main():
     # Main title
     st.markdown('<h1 class="main-title">CORESIGHT BUSINESS INTELLIGENCE PLATFORM</h1>', unsafe_allow_html=True)
 
-    # Two cards side by side
-    col_spacer1, col1, col2, col_spacer2 = st.columns([1, 2, 2, 1])
+    # Single centred card. The middle column keeps the same 1/3 page width the
+    # company card had under the old [1, 2, 2, 1] split, now centred on the page.
+    col_spacer1, col1, col_spacer2 = st.columns([2, 2, 2])
 
     # Card 1: View by Company
     with col1:
         st.markdown('<p style="font-family: Roboto, sans-serif; font-weight: 600; font-size: 18px; color: #2D2A29; text-align: center; margin: 0 0 8px 0;">View by Company</p>', unsafe_allow_html=True)
 
-        company = st.selectbox("Company", options=_COMPANY_OPTIONS,
+        from core.company_scope import filter_tickers
+        _company_options = filter_tickers(_COMPANY_OPTIONS)
+        # Preselect the first company. index=0 would raise on an empty list, so
+        # fall back to the placeholder when the universe comes back empty (a
+        # restricted user with no companies in scope, or a failed load).
+        company = st.selectbox("Company", options=_company_options,
             format_func=lambda x: _COMPANY_NAME_MAP.get(x, x),
-            index=None,
+            index=0 if _company_options else None,
             placeholder="Select a Company",
             key="company_select", label_visibility="collapsed")
         st.session_state.home_company = company
@@ -189,51 +191,6 @@ def main():
                     </svg>
                 </div>
             ''', unsafe_allow_html=True)
-
-    # Card 2: View by Sector (Coming Soon - disabled)
-    with col2:
-        st.markdown('<p style="font-family: Roboto, sans-serif; font-weight: 600; font-size: 18px; color: #2D2A29; text-align: center; margin: 0 0 8px 0;">View by Sector</p>', unsafe_allow_html=True)
-
-        st.selectbox("Sector", options=SECTORS,
-            index=None,
-            placeholder="Select a Sector",
-            disabled=True,
-            key="sector_select", label_visibility="collapsed")
-
-        st.markdown('''
-            <style>
-            .sector-btn-wrapper { position: relative; width: 100%; display: inline-block; }
-            .sector-coming-soon-tip {
-                visibility: hidden;
-                background: rgba(50,50,50,0.85);
-                color: #fff;
-                text-align: center;
-                padding: 5px 12px;
-                border-radius: 4px;
-                position: absolute;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%);
-                font-size: 13px;
-                font-family: Roboto, sans-serif;
-                white-space: nowrap;
-                pointer-events: none;
-                z-index: 999;
-            }
-            .sector-btn-wrapper:hover .sector-coming-soon-tip { visibility: visible; }
-            </style>
-            <div class="sector-btn-wrapper">
-                <div style="background-color: #cccccc; color: white; font-family: Montserrat, sans-serif; font-weight: 700; font-size: 16px; border-radius: 8px; padding: 8px 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 41px; box-sizing: border-box; cursor: not-allowed;">
-                    View
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-                        <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
-                        <path d="M14 4h6v6"/>
-                        <path d="M21 3 12 12"/>
-                    </svg>
-                </div>
-                <span class="sector-coming-soon-tip">Coming Soon</span>
-            </div>
-        ''', unsafe_allow_html=True)
 
     st.markdown("<div style='height: 100px;'></div>", unsafe_allow_html=True)
     render_coresight_footer(full_width=True, stick_to_bottom=True)

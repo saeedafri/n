@@ -1,0 +1,67 @@
+{
+  "scope": "full publishedBLSLAall13files;884670186rawbytes;metadata included;cachedreplay, noDB/network/SMTP",
+  "input_rows": 16082998,
+  "canonical_rows": 15665539,
+  "observed_series": 33985,
+  "metadata_and_statistics_digests_match_all_variants": true,
+  "all_prepared_rows_and_growth_digests_match": true,
+  "32partition_chunk_digests_match": true,
+  "variants": [
+    {
+      "artifact": "bls-la-before.json",
+      "variant": "original whole-dataset",
+      "processing_seconds": 20.07443445899844,
+      "peak_rss_mib": 3623.109375,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    },
+    {
+      "artifact": "bls-la-before-series-parity.json",
+      "variant": "original repeat, partition-independent checks",
+      "processing_seconds": 16.749940125002468,
+      "peak_rss_mib": 3582.4375,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    },
+    {
+      "artifact": "bls-la-after.json",
+      "variant": "32 partitions, 50k parser rows",
+      "processing_seconds": 25.817194291994383,
+      "peak_rss_mib": 404.8125,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    },
+    {
+      "artifact": "bls-la-after-150k.json",
+      "variant": "32 partitions, 150k parser rows",
+      "processing_seconds": 20.837017041987565,
+      "peak_rss_mib": 479.828125,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    },
+    {
+      "artifact": "bls-la-after-64x100k.json",
+      "variant": "64 partitions, 100k parser rows",
+      "processing_seconds": 24.362013124005898,
+      "peak_rss_mib": 479.765625,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    },
+    {
+      "artifact": "bls-la-after-64x50k.json",
+      "variant": "64 partitions, 50k parser rows",
+      "processing_seconds": 31.811314333994233,
+      "peak_rss_mib": 312.625,
+      "canonical_rows": 15665539,
+      "metadata_series": 33985
+    }
+  ],
+  "conclusion": "64partitions/50k parserrows bestRAM312.625MiB at31.81s, ~23percentlessRAMbut~23percentmoretimevs32/50k404.81MiB25.82s.32/150k fastestbounded20.84s but479.83MiB. No source defaults changed by this benchmark.",
+  "limitations": [
+    "Times single sequential samples withcache/thermalvariation, notstatisticallyestablishedspeedups",
+    "CachedCPU/diskprocessingincludespartitionreads;liveHTTPdownloadandMySQLread/merge/reportingexcluded",
+    "Actualsourceinputbytesidentical,sourcecacheSHA256manifestretained",
+    "PeakRSSincludesPython/pandas,realmetadata,parser,growth/hash/statsandinterleavedchecksumverification;beforeprocessingpeakcapturedbeforechecksums",
+    "PreparedrowSHA256computedoverorderedpandas64bitrowfingerprints per-series;notrawCSVcryptographiccanonicalserialization"
+  ]
+}

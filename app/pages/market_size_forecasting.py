@@ -35,7 +35,6 @@ new_rerun_id("market_size_forecasting")
 
 from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
-from components.forecast_assistant import render_assistant
 from components.loading import inject_red_spinner_css
 from components.navigation import render_header, render_coresight_footer
 from components.styles import hide_sidebar, render_styles, set_page_layout
@@ -568,6 +567,8 @@ def _table(df: pd.DataFrame, height: Optional[int] = None) -> None:
     st.dataframe(df, use_container_width=True,
                  hide_index=pd.api.types.is_integer_dtype(df.index),
                  height=height or min(420, 44 + len(df) * 35))
+
+
 
 
 def _fmt_p(value) -> str:
@@ -2017,19 +2018,6 @@ def _hero(outcome: Dict[str, Any]) -> None:
         f'{_chips(*chips)}</div>', unsafe_allow_html=True)
 
 
-def _mount_assistant(outcome) -> None:
-    """The research team's assistant, at the foot of the page as in their tool.
-
-    Mounted on every path, not only after a run: theirs is always on screen and
-    says "Run analysis to load context" when there is nothing yet, so the
-    feature is discoverable before you have results rather than after.
-    """
-    _section("AI Forecast Assistant",
-             "Ask about these results in plain English. It is given the full run, "
-             "so every number it quotes is one of the numbers above.")
-    render_assistant(outcome)
-
-
 def _render_preview(settings: Dict[str, Any]) -> None:
     preview = settings["raw"]
     st.markdown(
@@ -2052,7 +2040,7 @@ def main() -> None:
     set_page_layout()
     inject_red_spinner_css()
     _page_css()
-    # require_auth(redirect_to="login", page="market_size_forecasting")
+    require_auth(redirect_to="login", page="market_size_forecasting")
     render_header(full_width=True, current_page="market_size_forecasting")
     tracker.step_end("CHROME")
 
@@ -2078,7 +2066,6 @@ def main() -> None:
 
     if not settings["ready"]:
         st.session_state.pop(f"{KEY}outcome", None)
-        _mount_assistant(None)
         render_coresight_footer(full_width=True, stick_to_bottom=True)
         tracker.finish()
         return
@@ -2114,7 +2101,6 @@ def main() -> None:
     outcome = st.session_state.get(f"{KEY}outcome")
     if not outcome:
         _render_preview(settings)
-        _mount_assistant(None)
         render_coresight_footer(full_width=True, stick_to_bottom=True)
         tracker.finish()
         return
@@ -2164,8 +2150,6 @@ def main() -> None:
 
     # Stage timings are still measured and logged (MSF_RUN_ANALYSIS in the server
     # log); they are no longer drawn on the page.
-
-    _mount_assistant(outcome)
 
     render_coresight_footer(full_width=True, stick_to_bottom=True)
     tracker.finish()

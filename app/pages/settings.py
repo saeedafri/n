@@ -555,7 +555,7 @@ def main() -> None:
     _setup_page()
     _settings_css()
 
-    # require_auth(redirect_to="login", page="settings")
+    require_auth(redirect_to="login", page="settings")
     user_email = get_current_user() or ""
     render_header(full_width=True, current_page="settings")
 
@@ -740,4 +740,5 @@ def main() -> None:
     render_coresight_footer()
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,83 @@
+{
+  "started_at_utc": "2026-11-05T17:49:56.176919+00:00",
+  "trigger": "Restart existing local MIP launchd scheduler to load fixed code and run guarded startup check",
+  "baseline_run_ids": {
+    "census": 227,
+    "bls": 170,
+    "bea": 8,
+    "fred": 105
+  },
+  "prior_unreported_run_ids": {
+    "bls": [
+      169
+    ],
+    "fred": [
+      105
+    ]
+  },
+  "pre_existing_failed_datasets": [
+    [
+      "bls",
+      "ci"
+    ]
+  ],
+  "log_start_byte": 17438,
+  "tests": {
+    "mip_synchronized_etl": 103,
+    "mip_package": 9,
+    "scheduler": 23,
+    "activation": 5,
+    "native_page": 4,
+    "upstream_full_suite": "226 passed,10 skipped before unrelated legacy pyarrow search hang; interrupted after125s",
+    "standalone_recovery": 6,
+    "targeted_checks_total": 150
+  },
+  "fred_api_authentication": "passed",
+  "database_scheduler_leadership_exclusivity": "passed",
+  "linux_deployment_verified": false,
+  "status": "succeeded",
+  "pipeline_status": "DATA_UPDATED",
+  "elapsed_seconds": 68,
+  "checked_datasets": 1,
+  "current_owned_runs": {
+    "bls": [
+      171
+    ]
+  },
+  "bls_recovery_runs": [
+    {
+      "run_id": 171,
+      "dataset_code": "ci",
+      "status": "loaded",
+      "started_at": "2026-11-05 17:50:15",
+      "finished_at": "2026-11-05 17:50:49",
+      "rows_parsed": 207646,
+      "rows_inserted": 0,
+      "rows_updated": 0,
+      "rows_deleted": 0,
+      "message": null
+    }
+  ],
+  "bls_ci_current": {
+    "status": "loaded",
+    "last_loaded_at": "2026-11-05 17:50:49",
+    "observations": 207646
+  },
+  "unresolved_failed_datasets": [],
+  "email": {
+    "smtp_accepted": true,
+    "inbox_delivery_verified": false,
+    "recipient": "mohdsaeedafri@coresight.com",
+    "subject_status": "SUCCESS \u00b7 DATA UPDATED",
+    "sent_at_utc": "2026-11-05T17:51:16.185675+00:00",
+    "report_run_id": "6c1cd2a0-65fe-4a28-96cb-f79fa6a1ac6e"
+  },
+  "pending_changes_remaining": 0,
+  "notified_watermarks": {
+    "bls": 169,
+    "fred": 105
+  },
+  "database_leadership_held": true,
+  "verified_at_utc": "2026-11-05T17:53:01.818553+00:00",
+  "completed_at_utc": "2026-11-05T17:51:17.109000+00:00"
+}

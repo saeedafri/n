@@ -28,7 +28,7 @@ import streamlit as st
 from components.styles import hide_sidebar, render_styles, set_page_layout
 from core.auth_manager import require_auth
 
-# require_auth(page="live_earnings_transcript")
+require_auth(page="live_earnings_transcript")
 hide_sidebar()
 
 from components.navigation import render_coresight_footer, render_header
@@ -1066,6 +1066,9 @@ def main() -> None:
     )
 
     header_ticker = st.query_params.get("ticker", st.session_state.get("active_ticker", "M")) or "M"
+    # A restricted user must not reach an out-of-scope company by URL.
+    from core.company_scope import require_company_access
+    require_company_access(header_ticker)
     render_header(full_width=True, current_page="live_earnings_transcript", ticker=header_ticker)
     render_page()
     render_coresight_footer(full_width=True, stick_to_bottom=True)

@@ -67,7 +67,7 @@ def local_cache_path_for_blob(blob_name: str) -> str:
         return ""
 
 
-def ensure_local_blob_for_transcript(blob_name: str) -> Optional[str]:
+def ensure_local_blob_for_transcript(blob_name: str, require_fresh: bool = False) -> Optional[str]:
     """
     Ensure a transcript PDF blob is downloaded and cached locally.
 
@@ -76,6 +76,8 @@ def ensure_local_blob_for_transcript(blob_name: str) -> Optional[str]:
     newer than (or same age as) the blob's last-modified timestamp.
     """
     if not blob_name:
+        if require_fresh:
+            raise ValueError("Missing transcript blob name")
         return None
 
     local_path = local_cache_path_for_blob(blob_name)
@@ -83,6 +85,8 @@ def ensure_local_blob_for_transcript(blob_name: str) -> Optional[str]:
     try:
         container = get_container_client()
         if not container:
+            if require_fresh:
+                raise RuntimeError("Transcript blob storage is unavailable")
             # No Azure client — fall back to any stale cached copy
             return local_path if os.path.exists(local_path) else None
 
@@ -96,25 +100,33 @@ def ensure_local_blob_for_transcript(blob_name: str) -> Optional[str]:
         except Exception:
             pass
 
-        # Return cached file if it is already fresh
-        if os.path.exists(local_path) and lm_ts is not None:
-            if os.path.getmtime(local_path) >= lm_ts:
+        # ETags also detect a replacement within the same timestamp resolution.
+        from pathlib import Path
+        import tempfile
+        etag = str(getattr(props, "etag", "") or "")
+        etag_path = Path(local_path + ".etag")
+        if os.path.exists(local_path):
+            if etag and etag_path.exists() and etag_path.read_text() == etag:
+                return local_path
+            if not etag and lm_ts is not None and os.path.getmtime(local_path) == lm_ts:
                 return local_path
 
-        # Download with parallel chunks
+        # Never expose a partially downloaded PDF to another session.
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
-        with open(local_path, "wb") as f:
-            downloader = blob_client.download_blob(max_concurrency=4)
-            for chunk in downloader.chunks():
-                f.write(chunk)
-
-        # Stamp mtime to match the blob so future freshness checks work
-        if lm_ts is not None:
-            try:
-                os.utime(local_path, (lm_ts, lm_ts))
-            except Exception:
-                pass
-
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(local_path), suffix=".download")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                downloader = blob_client.download_blob(max_concurrency=4)
+                for chunk in downloader.chunks():
+                    f.write(chunk)
+            if lm_ts is not None:
+                os.utime(tmp, (lm_ts, lm_ts))
+            os.replace(tmp, local_path)
+            # A missing sidecar safely causes another validation/download.
+            etag_path.write_text(etag)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         return local_path
 
     except Exception as e:
@@ -122,7 +134,9 @@ def ensure_local_blob_for_transcript(blob_name: str) -> Optional[str]:
             log_structured_error(e, page="azure_blob", component="ensure_local_blob_for_transcript", operation="downloading_transcript_blob")
         else:
             log_error(f"[blob] ensure_local_blob_for_transcript failed for {blob_name}: {e}")
-        # Serve stale cache rather than a hard failure
+        if require_fresh:
+            raise
+        # Other callers may explicitly accept a stale cached copy.
         return local_path if os.path.exists(local_path) else None
 
 

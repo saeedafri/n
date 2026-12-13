@@ -139,8 +139,9 @@ def _render_tabs_inner(selected_tab: str) -> str:
     try:
         tabs = ["company_profile", "key_stats", "income_statement", "balance_sheet", "cash_flow", "ratios", "estimates", "forecasting", "segment_data", "ratings"]
         tab_labels = ["Company Profile", "Key Stats", "Income Statement", "Balance Sheet", "Cash Flow", "Ratios", "Estimates", "Forecasting", "Segment", "Additional Data"]
-        # Tabs that show a "Testing in Progress" label above
-        _dev_in_progress_tabs = {"forecasting"}
+        # Tabs that show a "Testing in Progress" label above.
+        # Empty = no tab is flagged; add a tab key here to flag it again.
+        _dev_in_progress_tabs: set[str] = set()
 
         _col_widths = [1.2, 0.8, 1.2,1, 0.8, 1, 1, 1, 1, 1]
 

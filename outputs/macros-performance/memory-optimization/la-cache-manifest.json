@@ -1,0 +1,174 @@
+{
+  "dataset": "la",
+  "scope": "all13publishedselecteddatafiles andrealseries/mappingmetadata;downloadonly",
+  "source_base": "https://download.bls.gov/pub/time.series/la/",
+  "data_files": [
+    "la.data.1.CurrentS",
+    "la.data.2.AllStatesU",
+    "la.data.3.AllStatesS",
+    "la.data.4.RegionDivisionU",
+    "la.data.5.RegionDivisionS",
+    "la.data.0.CurrentU00-04",
+    "la.data.0.CurrentU05-09",
+    "la.data.0.CurrentU10-14",
+    "la.data.0.CurrentU15-19",
+    "la.data.0.CurrentU20-24",
+    "la.data.0.CurrentU25-29",
+    "la.data.0.CurrentU90-94",
+    "la.data.0.CurrentU95-99"
+  ],
+  "metadata_files": [
+    "la.area",
+    "la.area_type",
+    "la.areamaps",
+    "la.footnote",
+    "la.map_info",
+    "la.measure",
+    "la.period",
+    "la.seasonal",
+    "la.series",
+    "la.state_region_division"
+  ],
+  "files": [
+    {
+      "name": "la.data.1.CurrentS",
+      "bytes": 13702802,
+      "sha256": "299c0ec48d24e524720e3586cb2468261d3fe29a714ffa7adc22185212906802",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.2.AllStatesU",
+      "bytes": 13085557,
+      "sha256": "7e0d12ff092fb6911e6288fd35d0e2c9f8a69679f22114bc5a09ff1599e54fc3",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.3.AllStatesS",
+      "bytes": 10384150,
+      "sha256": "e21911871a3f434f5a720b05febe4a891e8d70075ffefaefc5e0876f47c1fb63",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.4.RegionDivisionU",
+      "bytes": 1884916,
+      "sha256": "4b694f8f06dd7d9f67d7082848ce0843d439329b3383a8769361dd42f14a9410",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.5.RegionDivisionS",
+      "bytes": 1741864,
+      "sha256": "3093759a2d504d27601fae45a04964b5cbf2d82f1fc015e7b1164eca79b7040a",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU00-04",
+      "bytes": 114839797,
+      "sha256": "1f0202b05b7458eb9153b8d82db2cfd20d42d10fe69cb2e45665a8733bf0bb88",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU05-09",
+      "bytes": 114869021,
+      "sha256": "34b6daabce1d8d46359cb0246ba3460daf548ca45520d4c71fe3707b8b34f7c5",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU10-14",
+      "bytes": 117473857,
+      "sha256": "78cbcd5d988489545646f2538e1d177b5fb3c0ed12b5e7d6d7e26a49f81b7a64",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU15-19",
+      "bytes": 117743065,
+      "sha256": "05c5eff31cbb69639782d54c52131a471e6aefa7bbb7486c69eb7929414fd26e",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU20-24",
+      "bytes": 119214209,
+      "sha256": "b4afaf4b4f72870a1e610762f81361285e549e38022d13e2526ad9206577c2ee",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU25-29",
+      "bytes": 40516094,
+      "sha256": "161ab224b8cd1c73fb544bcfc8f186b8b15ccb065d105bfd0156138895ca46f1",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU90-94",
+      "bytes": 109022557,
+      "sha256": "9f1834be26cdff81fbdda91d89b59c3587a9b6363cfcee25f19b2acb6bf681a7",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.data.0.CurrentU95-99",
+      "bytes": 110192297,
+      "sha256": "3a1c9ea678e71760470a5763a321b15393511f672e69cec35b96d5d4035580a7",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.area",
+      "bytes": 439599,
+      "sha256": "7f1dcbd6a2506d92d65641609cf08bd04f0a534503c6d0f23497f284dce1fc45",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.area_type",
+      "bytes": 455,
+      "sha256": "be709b0f5fa834cb905059c81630611ee994ed5da0f324a820d994dcebd4d026",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.areamaps",
+      "bytes": 439577,
+      "sha256": "b2e372b9a405b5a6fc2d54b6b078c591231c1b6c4038403b4f95d2a0d07ae029",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.footnote",
+      "bytes": 706,
+      "sha256": "e68dbc2ea353d57047b57ec28ac01a4f5d06cff98a87c16fe4ab32daa2d2df34",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.map_info",
+      "bytes": 1659,
+      "sha256": "31a594ea3bf1734052d599cdc90304e7822485ff7c8ee50be476ed5035f80e6f",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.measure",
+      "bytes": 205,
+      "sha256": "b43486145486a91cf5f9cb1a1109b1a2a4ca0d0c5a9a7d5e0f7178949b5dfee7",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.period",
+      "bytes": 252,
+      "sha256": "3a6636301c03a15da1cfa37522aeaccda45fa2bf92d325677d7b6c258ab0cd7d",
+      "last_modified": "1994-03-01 22:41:00"
+    },
+    {
+      "name": "la.seasonal",
+      "bytes": 79,
+      "sha256": "801baddf3511b8d9b03c0dbd1a9d9365c668b911a2228c6c594ea8a684ace5d7",
+      "last_modified": "2018-10-12 16:35:00"
+    },
+    {
+      "name": "la.series",
+      "bytes": 4086542,
+      "sha256": "b855794e0456b4613d380820b06c17a6dfa5f3ecc6a528415067b10e3957b2c8",
+      "last_modified": "2026-10-28 13:00:00"
+    },
+    {
+      "name": "la.state_region_division",
+      "bytes": 765,
+      "sha256": "9adb91f291c5a8ad5d4b835eab45aaf174f049129ef1b1f7687655b1cb3af33c",
+      "last_modified": "2026-10-28 13:00:00"
+    }
+  ],
+  "cache_directory": "/tmp/macro-memory-evidence/la-cache",
+  "download_seconds": 7.667679540998506
+}

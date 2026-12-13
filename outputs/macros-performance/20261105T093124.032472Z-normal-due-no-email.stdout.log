@@ -1,0 +1,53 @@
+2026-11-05 15:04:05,625 ERROR Calendar refresh failed; continuing with the stored calendar
+Traceback (most recent call last):
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1259, in run_scheduled
+    refresh_calendar(conn)
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1213, in refresh_calendar
+    releases = fetch_release_calendar()
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 1203, in fetch_release_calendar
+    retail, _ = download(RETAIL_SCHEDULE_URL, "html")
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/mohdsaeedafri/All-Code-Base/MIP-STG/macros/census_etl.py", line 410, in download
+    raise SourceError(f"Giving up on {url} after {attempts} attempts: {last_error}")
+macros.census_etl.SourceError: Giving up on https://www.census.gov/retail/release_schedule.html after 5 attempts: HTTP 500
+2026-11-05 15:04:06,389 INFO Nothing released or stale
+2026-11-05 15:04:11,987 INFO Release calendar refreshed: 404 dataset releases
+2026-11-05 15:04:12,490 INFO Released and not yet loaded: jt
+2026-11-05 15:04:21,262 INFO jt       parsed 2060 series, 628661 observations (9s)
+2026-11-05 15:04:24,730 INFO jt       989 series-years changed: uploading 8863 of 628661 rows
+2026-11-05 15:04:32,398 INFO jt       batch 1/1 committed (8863 rows)
+2026-11-05 15:04:35,402 INFO jt       loaded 628661 rows: +989 new, 690 revised, 0 removed, 0 series dropped (23s)
+2026-11-05 15:04:48,748 INFO cu       parsed 8104 series, 3303921 observations (12s)
+2026-11-05 15:04:57,140 INFO cu       0 series-years changed: uploading 0 of 1774824 rows
+2026-11-05 15:05:02,597 INFO cu       loaded 1774824 rows: +0 new, 0 revised, 0 removed, 0 series dropped (26s)
+2026-11-05 15:05:14,855 INFO cw       parsed 7868 series, 3166767 observations (12s)
+2026-11-05 15:05:27,610 INFO cw       0 series-years changed: uploading 0 of 1697834 rows
+2026-11-05 15:05:31,278 INFO cw       loaded 1697834 rows: +0 new, 0 revised, 0 removed, 0 series dropped (29s)
+2026-11-05 15:05:37,910 INFO su       parsed 29 series, 19348 observations (7s)
+2026-11-05 15:05:39,767 INFO su       0 series-years changed: uploading 0 of 9674 rows
+2026-11-05 15:05:42,430 INFO su       loaded 9674 rows: +0 new, 0 revised, 0 removed, 0 series dropped (11s)
+2026-11-05 15:05:51,256 INFO ap       parsed 1483 series, 570271 observations (9s)
+2026-11-05 15:05:54,854 INFO ap       0 series-years changed: uploading 0 of 356553 rows
+2026-11-05 15:05:57,507 INFO ap       loaded 356553 rows: +0 new, 0 revised, 0 removed, 0 series dropped (15s)
+2026-11-05 15:06:13,761 INFO ce       parsed 22049 series, 8381987 observations (16s)
+2026-11-05 15:06:43,351 INFO ce       0 series-years changed: uploading 0 of 8381987 rows
+2026-11-05 15:06:53,211 INFO ce       loaded 8381987 rows: +0 new, 0 revised, 0 removed, 0 series dropped (56s)
+2026-11-05 15:07:10,481 INFO pc       parsed 4510 series, 2744672 observations (17s)
+2026-11-05 15:07:17,539 INFO pc       0 series-years changed: uploading 0 of 1563904 rows
+2026-11-05 15:07:20,817 INFO pc       loaded 1563904 rows: +0 new, 0 revised, 0 removed, 0 series dropped (28s)
+2026-11-05 15:07:34,078 INFO cx       parsed 188376 series, 2294006 observations (13s)
+2026-11-05 15:08:43,963 INFO cx       0 series-years changed: uploading 0 of 2294006 rows
+2026-11-05 15:09:22,853 INFO cx       loaded 2294006 rows: +0 new, 0 revised, 0 removed, 0 series dropped (122s)
+2026-11-05 15:09:42,336 WARNING la: 22 series start later than their published begin year
+2026-11-05 15:09:42,348 INFO la       parsed 33985 series, 16082998 observations (19s)
+2026-11-05 15:10:28,825 INFO la       0 series-years changed: uploading 0 of 15665539 rows
+2026-11-05 15:10:40,737 INFO la       loaded 15665539 rows: +0 new, 0 revised, 0 removed, 0 series dropped (78s)
+2026-11-05 15:10:46,849 INFO Release calendar refreshed: 46 dataset releases
+2026-11-05 15:11:00,478 INFO NIPA     parsed 10750 series, 3550901 observations (13s)
+2026-11-05 15:11:02,991 INFO NIPA     88 series added or changed
+2026-11-05 15:11:21,016 INFO NIPA     6008 series-years changed: uploading 6008 of 3550901 rows
+2026-11-05 15:11:27,169 INFO NIPA     batch 1/1 committed (6008 rows)
+2026-11-05 15:11:37,940 INFO NIPA     loaded 3550901 rows: +6007 new, 0 revised, 0 removed, 0 series dropped (50s)
+2026-11-05 15:11:42,189 INFO Nothing released or stale
+run: 4/4 ok in 618s

@@ -2,6 +2,7 @@
 Navigation components for the application.
 """
 import base64
+from html import escape
 import os
 import re
 import streamlit as st
@@ -14,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from components.styles import COLORS, TYPOGRAPHY, SPACING, BORDER_RADIUS
+from core.auth_environment import macros_enabled
 from utils.brand_assets import (
     CDN_LOGO_URL, CDN_LOGO_FOOTER_URL,
     CORESIGHT_LOGO_URI, CORESIGHT_LOGO_FOOTER_URI,
@@ -141,8 +143,8 @@ def _inject_transition_js() -> None:
   /* ── Styles (once) ─────────────────────────────────────────────────────────
      The nav overlay card is PIXEL-IDENTICAL to the boot splash (boot_overlay.py)
      and the in-app page loader (loading.py `.cs-al-card`): translucent
-     click-through backdrop + white card with logo, red ring, a TEXT label and a
-     shimmer. Identical visuals are what make a nav-overlay → page-loader handoff
+     click-through backdrop + white card with logo, red ring and a TEXT label.
+     Identical visuals are what make a nav-overlay → page-loader handoff
      read as ONE continuous spinner instead of "two different spinners". */
   if (!doc.getElementById('cs-styles')){
     var el = doc.createElement('style'); el.id='cs-styles';
@@ -167,10 +169,6 @@ def _inject_transition_js() -> None:
       '@keyframes cs-sp{to{transform:rotate(360deg)}}' +
       '.cs-t{font-family:Montserrat,\'Source Sans Pro\',system-ui,sans-serif;' +
         'font-size:14px;font-weight:600;color:#555;letter-spacing:.01em;text-align:center;}' +
-      '.cs-s{width:108px;height:2px;border-radius:1px;' +
-        'background:linear-gradient(90deg,#ebebeb 25%,#d62e2f 50%,#ebebeb 75%);' +
-        'background-size:200% 100%;animation:cs-sh 1.6s ease infinite;}' +
-      '@keyframes cs-sh{0%{background-position:200% 0}100%{background-position:-200% 0}}' +
       '#cs-pb{position:fixed;top:0;left:0;height:3px;z-index:2147483401;' +
         'width:0%;opacity:0;pointer-events:none;' +
         'background:linear-gradient(90deg,#d62e2f,#ff7575);}' +
@@ -189,7 +187,6 @@ def _inject_transition_js() -> None:
         '<img src="https://production-wordpress-cdn-dpa0g9bzd7b3h7gy.z03.azurefd.net/wp-content/uploads/2023/12/coresight-logo-1.png" alt="Coresight" ' +
              'referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' +
         '<div class="cs-r"></div><div class="cs-t" id="cs-ov-txt">Loading</div>' +
-        '<div class="cs-s"></div>' +
       '</div>';
     doc.body.appendChild(ov);
   }
@@ -200,7 +197,7 @@ def _inject_transition_js() -> None:
      mirrors boot_overlay.py so a boot/nav/page handoff shows the same text. */
   var LBL = {'/market_data':'Loading Market Data','/earnings_calls':'Loading Earnings Calls',
     '/calendar':'Loading Calendar','/screening':'Loading Screening',
-    '/newsroom':'Loading News','/home':'Loading Home','/company_filings':'Loading Filings',
+    '/newsroom':'Loading News','/macros':'Loading Macros','/home':'Loading Home','/company_filings':'Loading Filings',
     '/forecasting':'Loading Forecasting','/live_earnings_transcript':'Loading Transcript',
     '/access_management':'Loading Access','/logs':'Loading Logs',
     '/logout_bridge':'Signing out','/login':'Loading Login'};
@@ -404,6 +401,12 @@ def render_header(full_width: bool = True, current_page: str = "market_data",tic
     # STEP 1: Page type detection
     is_market_data = current_page == "market_data"
     is_newsroom = current_page == "newsroom"
+    is_macros = current_page == "macros"
+    # Staging-only until released (core.auth_environment.macros_enabled).
+    macros_link = (
+        '<a href="/macros" target="_self" class=' + ('"active"' if is_macros else '""') + '>Macros</a>'
+        if macros_enabled() else ""
+    )
     is_company_profile = current_page == "company_profile"
     is_earnings_calls = current_page == "earnings_calls"
     is_earnings_calendar = current_page == "earnings_calendar"
@@ -595,6 +598,7 @@ def render_header(full_width: bool = True, current_page: str = "market_data",tic
           <a href="/calendar?ticker=''' + actual_ticker + '''" target="_self" class=''' + ('"active"' if is_earnings_calendar else '""') + '''>Calendar</a>
           <a href="/screening?ticker=''' + actual_ticker + '''" target="_self" class=''' + ('"active"' if is_screening else '""') + '''>Screening</a>
           <a href="/newsroom?ticker=''' + actual_ticker + '''" target="_self" class=''' + ('"active"' if is_newsroom else '""') + '''>News</a>
+          ''' + macros_link + '''
         </nav>
 
         <!-- Spacer to push logout to right -->
@@ -645,6 +649,8 @@ def render_header(full_width: bool = True, current_page: str = "market_data",tic
         ("screening",         "pages/screening.py"),
         ("newsroom",          "pages/newsroom.py"),
     ]
+    if macros_enabled():
+        _NAV_TARGETS.append(("macros", "pages/macros.py"))
     try:
         st.markdown(
             "<style>.st-key-cs_hidden_nav{position:fixed!important;left:-99999px!important;"
@@ -680,6 +686,19 @@ _ADMIN_IAM_ALLOWLIST = {
     "PhilipMoore@coresight.com",
     "mohdsaeedafri@coresight.com",
 }
+
+
+def render_platform_heading(title: str):
+    st.markdown(f"""
+    <div class="platform-page-heading" style="margin: 24px 0; animation: nwsPageEntry .3s ease-out;">
+        <div style="font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: 24px; color: #d62e2f; letter-spacing: 1px;">CORESIGHT BUSINESS INTELLIGENCE PLATFORM</div>
+        <div role="heading" aria-level="1" style="font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: 28px; color: #323232;">{escape(title)}</div>
+    </div>
+    <style>
+    @keyframes nwsPageEntry{{from{{opacity:0;transform:translateY(8px)}}to{{opacity:1;transform:translateY(0)}}}}
+    @media(prefers-reduced-motion:reduce){{.platform-page-heading{{animation:none!important}}}}
+    </style>
+    """, unsafe_allow_html=True)
 
 
 def render_coresight_footer(full_width: bool = True, stick_to_bottom: bool = True):
@@ -1178,7 +1197,8 @@ def render_company_header(company_name: str, ticker: str, exchange: str = "NYSE"
 
     # Get all companies for the dropdown
     try:
-        companies = CompanyRepository.get_companies()
+        from core.company_scope import filter_company_rows
+        companies = filter_company_rows(CompanyRepository.get_companies())
     except Exception as e:
         log_structured_error(e, page="navigation", component="render_company_header", operation="GET_COMPANIES")
         companies = []

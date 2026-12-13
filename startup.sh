@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Azure App Service startup command:  bash startup.sh
+# MIP web + scheduler startup command (Linux): bash startup.sh
 #
 # This runs EXACTLY the startup command MDP STG already used:
 #
@@ -50,6 +50,10 @@ PORT="${WEBSITES_PORT:-8000}"
 # affects the app: a failure here can only cost the old cold-start, never a
 # broken boot.
 PYTHON="$(command -v python || command -v python3)"
+
+# Macro data loads (Census, BLS, BEA, FRED) no longer run inside the app: they moved to a
+# scheduled job on the Mac mini pipeline host (2026-12-11). The Macros page only reads the tables.
+
 "$PYTHON" - "$PORT" <<'PY' &
 import sys
 import time
@@ -120,18 +124,18 @@ except Exception as log_error:      # never let logging break the boot
     print(f"[BOOT][WARM_TRIGGER] could not write to the app log: {log_error}", flush=True)
 PY
 
-echo "[STARTUP] Starting Streamlit on port ${PORT} (same flags as before)..."
-# exec: Streamlit replaces this shell, so it stays the same process Azure starts,
-# stops and restarts today — no wrapper sits between it and Azure's signals.
+echo "[STARTUP] Starting the BIP design (Streamlit, app/bip/serve.py) on port ${PORT}..."
+# exec: Streamlit replaces this shell, so it stays the same process Azure starts, stops and restarts.
 #
-# These flags are character-for-character the previous startup command. Nothing
-# added, nothing removed: no --server.headless, no --server.enableCORS, no
-# --server.enableXsrfProtection. An earlier draft of this file carried those
-# three from a stale startup.sh in the repo that Azure never actually ran, and
-# turning XSRF protection off is not a change a performance fix gets to make.
-exec streamlit run \
+# app/bip/serve.py = `streamlit run app/bip_app.py` (the BIP design; every old page runs inside its shell) with three
+# changes to this process's Streamlit server only: old pages-folder routing off, the theme set before first paint, and
+# two-level addresses (/company/financials) redirected to their page. Same flags as before otherwise.
+# BIP's data comes from CIP STG's BIP: App Settings BIP_REMOTE (https://cip-stg.coresight.com/bip) and BIP_API_KEY.
+#
+# Rollback to the old app: replace the exec below with the previous command:
+#   exec streamlit run --server.port="${PORT}" --server.address=0.0.0.0 \
+#     --client.showSidebarNavigation=False --ui.hideTopBar=True app/main.py
+exec "$PYTHON" app/bip/serve.py \
   --server.port="${PORT}" \
   --server.address=0.0.0.0 \
-  --client.showSidebarNavigation=False \
-  --ui.hideTopBar=True \
-  app/main.py
+  --client.showSidebarNavigation=False

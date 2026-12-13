@@ -1,0 +1,32 @@
+[
+  {
+    "module": "python",
+    "seconds": 1.0410003596916795e-06,
+    "peak_rss_mib": 14.359375
+  },
+  {
+    "module": "bls_etl",
+    "seconds": 0.5831013329989219,
+    "peak_rss_mib": 99.4375
+  },
+  {
+    "module": "census_etl",
+    "seconds": 0.29961200000252575,
+    "peak_rss_mib": 99.578125
+  },
+  {
+    "module": "fred_etl",
+    "seconds": 0.2950311669992516,
+    "peak_rss_mib": 99.265625
+  },
+  {
+    "module": "email_report",
+    "seconds": 0.11780779100081418,
+    "peak_rss_mib": 41.109375
+  },
+  {
+    "module": "pipeline",
+    "seconds": 0.2988454999976966,
+    "peak_rss_mib": 100.0
+  }
+]

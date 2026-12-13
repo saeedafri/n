@@ -1,6 +1,6 @@
 # app/main.py
 """
-Coresight Business Intelligence Platform (BIP) - Main Entry Point (STG VERSION)
+Coresight Research Portal - Main Entry Point (STG VERSION)
 Uses ONLY server_logger - no standard library logging
 """
 
@@ -22,26 +22,6 @@ if os.environ.get("MEM_TRACEMALLOC", "0").strip().lower() in ("1", "true", "yes"
         pass
 
 from pathlib import Path
-
-# =============================================================================
-# EDGAR_DOWNLOADS=0 (a laptop's .env): keep SEC/EDGAR filings off this disk.
-# The background jobs that bulk-download filings stay off (gated below and in
-# cache_manager), edgartools keeps no HTTP cache (it stores every /Archives
-# document forever — 13 GB in ~/.edgar once), and its remaining folders go to
-# the OS temp dir. Default "1", so STG/prod behave exactly as before.
-# =============================================================================
-from dotenv import load_dotenv
-load_dotenv()
-EDGAR_DOWNLOADS = os.getenv("EDGAR_DOWNLOADS", "1").strip() != "0"
-if not EDGAR_DOWNLOADS and os.environ.get("APP_EDGAR_CACHE_OFF") != "1":
-    import tempfile
-    _edgar_tmp = os.path.join(tempfile.gettempdir(), "bip-edgar")
-    os.environ.setdefault("EDGAR_LOCAL_DATA_DIR", _edgar_tmp)
-    os.environ.setdefault("EDGAR_CACHE_DIR", _edgar_tmp)
-    import edgar.httpclient as edgar_http
-    edgar_http.HTTP_MGR = edgar_http.get_http_mgr(
-        cache_enabled=False, request_per_sec_limit=edgar_http.get_edgar_rate_limit_per_sec())
-    os.environ["APP_EDGAR_CACHE_OFF"] = "1"
 
 # =============================================================================
 # CRITICAL: Disable Python bytecode cache — set BOTH the runtime flag AND
@@ -213,9 +193,14 @@ _PAGES_CONFIG = [
     ("pages/logout_bridge.py", "Logout", "logout_bridge", False),
     ("pages/home.py", "Home", "home", False),
     ("pages/market_data.py", "Market Data", "market_data", False),
+    ("pages/macros.py", "Macros", "macros", False),
     ("pages/newsroom.py", "Newsroom", "newsroom", False),
     ("pages/earnings_calls.py", "Earnings Calls", "earnings_calls", False),
-    ("pages/live_earnings_transcript.py", "Live Transcript", "live_earnings_transcript", False),
+    # Live Transcript is an internal tool, not part of the product. It was never
+    # linked from the nav, but staying registered here kept /live_earnings_transcript
+    # reachable by URL to anyone signed in. Unregistered so the route 404s, the same
+    # way forecasting_admin does. Re-add this line to turn it back on.
+    # ("pages/live_earnings_transcript.py", "Live Transcript", "live_earnings_transcript", False),
     ("pages/calendar.py", "Calendar", "calendar", False),
     ("pages/screening.py", "Screening", "screening", False),
     ("pages/company_filings.py", "Company Filings", "company_filings", False),
@@ -226,6 +211,12 @@ _PAGES_CONFIG = [
     ("pages/market_size_forecasting.py", "Market Size Forecasting", "market_size_forecasting", False),
     ("pages/access_management.py", "Access Management", "access_management", False),
 ]
+
+# Macros is staging-only until released. Unregistered here; pages/macros.py itself
+# also sends a typed /macros URL to Home (an unregistered page file still runs by URL).
+from core.auth_environment import macros_enabled
+if not macros_enabled():
+    _PAGES_CONFIG = [entry for entry in _PAGES_CONFIG if entry[2] != "macros"]
 
 _pages_dir = _APP_DIR / "pages"
 _missing_pages = []
@@ -710,7 +701,7 @@ if os.getenv("WARM_ON_BOOT", "1").strip().lower() in ("1", "true", "yes", "on") 
 # up any new company or newly filed 10-K on its own schedule. A page render
 # never waits for either — readers fall back to the existing DB behaviour until
 # the cache has an answer.
-if _auth_ready_for_bg and EDGAR_DOWNLOADS and os.environ.get("APP_STORE_COUNT_STARTED") != "1":
+if _auth_ready_for_bg and os.environ.get("APP_STORE_COUNT_STARTED") != "1":
     try:
         os.environ["APP_STORE_COUNT_STARTED"] = "1"
 
@@ -737,7 +728,7 @@ if _auth_ready_for_bg and EDGAR_DOWNLOADS and os.environ.get("APP_STORE_COUNT_ST
 # =============================================================================
 # FILING CACHE PURGE + BACKGROUND SCANNER (authenticated-only)
 # =============================================================================
-_ENABLE_BG_SCANNER = EDGAR_DOWNLOADS and os.getenv("ENABLE_BG_SCANNER", "1").strip() != "0"
+_ENABLE_BG_SCANNER = os.getenv("ENABLE_BG_SCANNER", "1").strip() != "0"
 if _ENABLE_BG_SCANNER and _auth_ready_for_bg and os.environ.get("APP_BG_SCANNER_STARTED") != "1":
     try:
         import threading as _scanner_threading
@@ -795,57 +786,16 @@ if _auth_ready_for_bg and os.environ.get("APP_NON_SEC_WARMUP_STARTED") != "1":
         pass
 
 # =============================================================================
-# EARNINGS ALERT DISPATCH (authenticated — MySQL coreiq_earnings_alert_* + SMTP)
+# EARNINGS ALERT DISPATCH: moved out of the app (2026-12-12). The daily "Earnings calendar — reminder"
+# emails are sent by a scheduled job on the Mac mini pipeline host (08:05 UTC, one email per user,
+# claim-before-send dedupe). The Calendar page's alert preferences and the "preferences saved" email are unchanged.
 # =============================================================================
-if _auth_ready_for_bg and os.getenv("EARNINGS_ALERT_DISPATCH", "1").strip() != "0":
-    try:
-        import threading as _ea_tick_threading
-
-        from utils.earnings_alert_dispatcher import run_earnings_alert_dispatch_tick
-
-        # Run OFF the render thread (daemon). This tick loops enabled prefs ×
-        # lookback days calling get_calendar_events(); on a cold DB buffer pool the
-        # first calendar query (EC_QUERY_FYE_MAP) took ~10.4s and this ran
-        # SYNCHRONOUSLY in the main bootstrap BEFORE pg.run() — so the home page's
-        # first paint waited the full ~10.4s (STG log 16-Jul). The 120s min-interval
-        # guard inside the tick keeps the per-request kick cheap; the bg dispatch
-        # thread below still owns the steady-state loop.
-        _ea_tick_threading.Thread(
-            target=run_earnings_alert_dispatch_tick, daemon=True
-        ).start()
-        del _ea_tick_threading
-    except Exception:
-        pass
-
-    if os.environ.get("APP_EARNINGS_ALERT_DISPATCH_THREAD_STARTED") != "1":
-        if os.getenv("EARNINGS_ALERT_DISPATCH_THREAD", "1").strip() != "0":
-            try:
-                import threading as _earnings_alert_threading
-
-                from utils.earnings_alert_dispatcher import start_background_dispatch_thread
-
-                os.environ["APP_EARNINGS_ALERT_DISPATCH_THREAD_STARTED"] = "1"
-                start_background_dispatch_thread()
-                del _earnings_alert_threading
-            except Exception:
-                pass
 
 # =============================================================================
-# FORECAST AUTO-REFRESH (twice-daily, reporting-date driven; ON by default).
-# One daemon thread; never blocks page render. Exactly-once across instances via
-# an atomic DB claim. Disable with ENABLE_FORECAST_AUTO_REFRESH=0.
-# Spec: docs/superpowers/specs/2026-07-07-forecast-auto-refresh-design.md
+# FORECAST AUTO-REFRESH: moved out of the app (2026-12-11). The twice-daily forecast refresh
+# runs as a scheduled job on the Mac mini pipeline host (staging DB). The Forecasting Admin
+# page's manual refresh is unchanged.
 # =============================================================================
-if (_auth_ready_for_bg
-        and os.getenv("ENABLE_FORECAST_AUTO_REFRESH", "1").strip() not in ("0", "", "false", "False")
-        and os.environ.get("APP_FORECAST_AUTO_REFRESH_STARTED") != "1"):
-    try:
-        from utils.forecast_auto_refresh import start_forecast_auto_refresh
-
-        os.environ["APP_FORECAST_AUTO_REFRESH_STARTED"] = "1"
-        start_forecast_auto_refresh()
-    except Exception:
-        pass
 
 # =============================================================================
 # M&A OVERLAY AUTO-ENRICH (6-hourly; ON by default). Fixes acquirer/target for
@@ -854,7 +804,7 @@ if (_auth_ready_for_bg
 # ENABLE_MA_OVERRIDES_AUTO=0.
 # Spec: docs/superpowers/specs/2026-07-15-calendar-ma-acquirer-target-repair-design.md
 # =============================================================================
-if (_auth_ready_for_bg and EDGAR_DOWNLOADS
+if (_auth_ready_for_bg
         and os.getenv("ENABLE_MA_OVERRIDES_AUTO", "1").strip() not in ("0", "", "false", "False")
         and os.environ.get("APP_MA_OVERRIDES_AUTO_STARTED") != "1"):
     try:

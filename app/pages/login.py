@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Login Page - Coresight Business Intelligence Platform (BIP)
+Login Page - Coresight Research Business Intelligence Platform
 - Non-production (ENV / ENVIRONMENT / APP_ENV not ``production``) → OIDC
 - Production (any of those set to ``production``) → JWT email/password (market-prod parity)
 """
@@ -61,6 +61,41 @@ OIDC_EXCHANGE_CACHE_RETRY_DELAYS = [
     if value.strip()
 ]
 POST_LOGIN_REDIRECT_DELAY_MS = int(os.getenv("POST_LOGIN_REDIRECT_DELAY_MS", "300"))
+
+# ── Portal access: email gate ─────────────────────────────────────────────────
+# Sign-in is normally restricted to @coresight.com addresses. Named external
+# guests (clients, partners, test accounts) are allowed through by exact email.
+# They must already have an account on the IdP (coresight.com WordPress) —
+# this list only stops the portal from bouncing them after a valid login.
+#
+# Add more without a redeploy via EXTERNAL_USER_ALLOWLIST (comma-separated).
+ALLOWED_EMAIL_DOMAINS = ("@coresight.com",)
+
+_EXTERNAL_USER_ALLOWLIST_DEFAULT = (
+    "companytest1@test.com",      # test account — WP user 107601
+    "jamesd.cook@jll.com",        # JLL — WP user 83556
+    "keisha.virtue@jll.com",      # JLL — WP user 107626
+)
+
+EXTERNAL_USER_ALLOWLIST = frozenset(
+    e.strip().lower()
+    for e in (
+        *_EXTERNAL_USER_ALLOWLIST_DEFAULT,
+        *os.getenv("EXTERNAL_USER_ALLOWLIST", "").split(","),
+    )
+    if e.strip()
+)
+
+
+def is_email_allowed(user_email: str) -> bool:
+    """True when this email may sign in to the portal."""
+    if not user_email:
+        return False
+    email = user_email.strip().lower()
+    if email.endswith(ALLOWED_EMAIL_DOMAINS):
+        return True
+    return email in EXTERNAL_USER_ALLOWLIST
+
 
 # ── JWT Config (only used when IS_OIDC_ENV=False) ─────────────────────────────
 AUTH_URL      = os.getenv("AUTH_URL", "").strip()
@@ -866,7 +901,7 @@ def _complete_oidc_login(token_data: Dict[str, Any]) -> None:
     user_nicename     = token_data.get("user_nicename", "")
     user_display_name = token_data.get("user_display_name", "")
 
-    if not user_email or not user_email.lower().endswith("@coresight.com"):
+    if not is_email_allowed(user_email):
         slog_error(f"[OIDC] access denied — email={user_email!r}")
 
         # ======================================================================
@@ -1142,14 +1177,6 @@ try:
             _logout_guard = True
             slog_warning("[LOGIN] __logout_guard set")
         if not _logout_guard and not st.session_state.get("_auth_invalidated"):
-            # Local dev bypass (APP_ENV=LOCAL + DEBUG — the same gate as require_auth;
-            # never true on STG/PROD). There is no login cookie locally, so the
-            # restore below never fired and the root URL always stopped here.
-            if (os.getenv("APP_ENV", "").upper() == "LOCAL"
-                    and os.getenv("DEBUG", "").lower() in ("true", "1", "yes")):
-                from core.auth_manager import require_auth as _require_auth
-                if _require_auth():
-                    st.switch_page("pages/home.py")
             # ── FAST RESTORE: st.context.cookies sync read with timing + overlay ──
             _t_restore_start = perf_counter()
             _fast_restore_data = None
@@ -1500,7 +1527,7 @@ def main():
             st.markdown(
                 """
                 **Coresight Research Premium members** may use their existing login credentials
-                to access a complimentary trial of the **Coresight Business Intelligence Platform (BIP)**.
+                to access a complimentary trial of the **Coresight Business Intelligence Platform**.
 
                 <a href="https://coresight.com/research/"
                    target="_blank"
@@ -1638,7 +1665,7 @@ def main():
                             st.session_state.is_authenticating = False
                             st.session_state.auth_error = "Invalid response from server."
                             st.rerun()
-                        if not user_email.lower().endswith("@coresight.com"):
+                        if not is_email_allowed(user_email):
                             st.session_state.is_authenticating = False
                             st.session_state.auth_error = "Access restricted to Coresight employees only."
                             st.rerun()

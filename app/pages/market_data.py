@@ -26,7 +26,7 @@ from components.toolbar import render_tabs
 from components.companyProfile import render_company_profile_content, get_company_css, get_profile_rows_for_excel, render_info_table, render_business_description, render_reference_table
 from components.navigation import render_company_header
 from core.auth_manager import require_auth
-# require_auth(page="market_data")
+require_auth(page="market_data")
 
 hide_sidebar()
 
@@ -2185,6 +2185,11 @@ def render_page():
                 del st.session_state[_curr_key]
 
         st.session_state["_prev_ticker_market_data"] = selected_ticker
+
+    # A restricted user must not reach an out-of-scope company by URL.
+    if selected_ticker and selected_ticker != "ALL":
+        from core.company_scope import require_company_access
+        require_company_access(selected_ticker)
 
     # Store the selected ticker in session state for persistence
     st.session_state.selected_ticker_market_data = selected_ticker

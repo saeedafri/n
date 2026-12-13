@@ -1,0 +1,303 @@
+{
+  "description": "Historical source-loader phase logs. No RAM was measured in these runs. These were different dates, not a single complete-pipeline benchmark. Log timezone is host local; elapsed seconds are loader-reported.",
+  "source_project": "US-census-ETL",
+  "source_git_head": "63dc0d1ee87aefa424262f739799a5373f02b3ea",
+  "logs": [
+    {
+      "source_file": "logs/census.log",
+      "sha256": "13e64f950e1f7a8d3c9c2e59b07d478e7ca9117fa88f058605c97d4bf354f05a",
+      "lines": [
+        {
+          "number": 104,
+          "text": "2026-11-02 19:32:12,978 INFO Release calendar refreshed: 217 releases"
+        },
+        {
+          "number": 105,
+          "text": "2026-11-02 19:32:22,437 INFO BFS                  unchanged (Census stamp 2026-10-14 13:02:33)"
+        },
+        {
+          "number": 106,
+          "text": "2026-11-02 19:32:25,277 INFO FTD                  unchanged (Census stamp 2026-10-06 11:30:37)"
+        },
+        {
+          "number": 107,
+          "text": "2026-11-02 19:32:33,422 INFO FTDADV               loaded 2502 rows: +6 new, 14 revised, 0 removed (8.1s)"
+        },
+        {
+          "number": 108,
+          "text": "2026-11-02 19:32:41,780 INFO HV                   loaded 12329 rows: +89 new, 6 revised, 0 removed (8.4s)"
+        },
+        {
+          "number": 109,
+          "text": "2026-11-02 19:32:54,501 INFO M3                   unchanged (Census stamp 2026-10-02 13:02:34)"
+        },
+        {
+          "number": 110,
+          "text": "2026-11-02 19:33:09,817 INFO M3ADV                loaded 133200 rows: +320 new, 383 revised, 0 removed (15.3s)"
+        },
+        {
+          "number": 111,
+          "text": "2026-11-02 19:33:13,367 INFO MARTS                unchanged (Census stamp 2026-10-15 11:31:23)"
+        },
+        {
+          "number": 112,
+          "text": "2026-11-02 19:33:16,248 INFO MHS2                 unchanged (Census stamp 2026-10-06 18:28:51)"
+        },
+        {
+          "number": 113,
+          "text": "2026-11-02 19:33:22,391 INFO MRTS                 unchanged (Census stamp 2026-10-15 13:01:15)"
+        },
+        {
+          "number": 114,
+          "text": "2026-11-02 19:33:30,768 INFO MRTSADV              loaded 8670 rows: +24 new, 24 revised, 0 removed (8.4s)"
+        },
+        {
+          "number": 115,
+          "text": "2026-11-02 19:33:33,910 INFO MTIS                 unchanged (Census stamp 2026-10-15 13:02:34)"
+        },
+        {
+          "number": 116,
+          "text": "2026-11-02 19:33:38,679 INFO MWTS                 unchanged (Census stamp 2026-10-26 13:07:28)"
+        },
+        {
+          "number": 117,
+          "text": "2026-11-02 19:33:46,927 INFO MWTSADV              loaded 8670 rows: +24 new, 1205 revised, 0 removed (8.2s)"
+        },
+        {
+          "number": 118,
+          "text": "2026-11-02 19:33:55,269 INFO QFR                  unchanged (Census stamp 2026-09-08 13:05:38)"
+        },
+        {
+          "number": 119,
+          "text": "2026-11-02 19:33:58,204 INFO QPR                  unchanged (Census stamp 2026-09-24 14:07:25)"
+        },
+        {
+          "number": 120,
+          "text": "2026-11-02 19:34:03,723 INFO QSS                  unchanged (Census stamp 2026-09-09 13:01:42)"
+        },
+        {
+          "number": 121,
+          "text": "2026-11-02 19:34:09,148 INFO QTAX                 unchanged (Census stamp 2026-09-10 13:04:58)"
+        },
+        {
+          "number": 122,
+          "text": "2026-11-02 19:34:23,242 INFO RESCONST             loaded 90713 rows: +0 new, 18 revised, 0 removed (14.1s)"
+        },
+        {
+          "number": 123,
+          "text": "2026-11-02 19:34:32,677 INFO RESSALES             loaded 28590 rows: +58 new, 70 revised, 0 removed (9.4s)"
+        },
+        {
+          "number": 124,
+          "text": "2026-11-02 19:34:36,754 INFO VIP                  unchanged (Census stamp 2026-10-01 13:00:24)"
+        },
+        {
+          "number": 125,
+          "text": "2026-11-02 19:34:40,186 INFO ECOMMQ               unchanged (Census stamp 2026-08-18 14:00:00)"
+        },
+        {
+          "number": 126,
+          "text": "2026-11-02 19:34:43,729 INFO ARTS_ECOMM           unchanged (Census stamp 2024-01-25 12:48:01)"
+        },
+        {
+          "number": 127,
+          "text": "2026-11-02 19:34:46,609 INFO ARTS_NONSTORE_MERCH  unchanged (Census stamp 2024-01-25 12:48:01)"
+        },
+        {
+          "number": 128,
+          "text": "2026-11-02 19:34:49,538 INFO ARTS_NONSTORE_NAICS  unchanged (Census stamp 2024-01-25 14:35:24)"
+        },
+        {
+          "number": 129,
+          "text": "2026-11-02 19:34:52,620 INFO PEP_AGESEX           unchanged (Census stamp 2026-04-09 13:46:11)"
+        },
+        {
+          "number": 130,
+          "text": "2026-11-02 19:36:58,895 INFO FT900                unchanged (Census stamp 2026-10-05 12:35:32)"
+        },
+        {
+          "number": 131,
+          "text": "2026-11-02 19:36:59,154 INFO Schedule updated: 139 release runs (next 2026-11-19 20:32:00) + weekly sweep"
+        }
+      ]
+    },
+    {
+      "source_file": "logs/bls.log",
+      "sha256": "0ac0af6cb495b6e54f5fdec603d914b823145939334dbffe5a4dd95250ba9974",
+      "lines": [
+        {
+          "number": 231,
+          "text": "2026-11-02 21:30:10,282 INFO Release calendar refreshed: 404 dataset releases"
+        },
+        {
+          "number": 232,
+          "text": "2026-11-02 21:30:10,796 INFO Released and not yet loaded: sm"
+        },
+        {
+          "number": 233,
+          "text": "2026-11-02 21:30:47,901 INFO sm       parsed 22927 series, 9943746 observations (37s)"
+        },
+        {
+          "number": 234,
+          "text": "2026-11-02 21:31:35,408 INFO sm       0 series-years changed: uploading 0 of 9943746 rows"
+        },
+        {
+          "number": 235,
+          "text": "2026-11-02 21:31:44,730 INFO sm       loaded 9943746 rows: +0 new, 0 revised, 0 removed, 0 series dropped (94s)"
+        },
+        {
+          "number": 236,
+          "text": "2026-11-02 21:31:45,312 WARNING No new files for sm within 1:30:00 of release; the weekly sweep will retry"
+        },
+        {
+          "number": 237,
+          "text": "2026-11-02 21:32:38,461 INFO ln       parsed 68626 series, 9332108 observations (53s)"
+        },
+        {
+          "number": 238,
+          "text": "2026-11-02 21:33:39,991 INFO ln       0 series-years changed: uploading 0 of 9331916 rows"
+        },
+        {
+          "number": 239,
+          "text": "2026-11-02 21:34:01,563 INFO ln       loaded 9331916 rows: +0 new, 0 revised, 0 removed, 0 series dropped (136s)"
+        },
+        {
+          "number": 240,
+          "text": "2026-11-02 21:34:34,758 INFO jt       parsed 2060 series, 627672 observations (33s)"
+        },
+        {
+          "number": 241,
+          "text": "2026-11-02 21:34:39,405 INFO jt       0 series-years changed: uploading 0 of 627672 rows"
+        },
+        {
+          "number": 242,
+          "text": "2026-11-02 21:34:42,018 INFO jt       loaded 627672 rows: +0 new, 0 revised, 0 removed, 0 series dropped (40s)"
+        },
+        {
+          "number": 243,
+          "text": "2026-11-02 21:35:01,715 INFO wp       parsed 5312 series, 3118046 observations (20s)"
+        },
+        {
+          "number": 244,
+          "text": "2026-11-02 21:35:12,221 INFO wp       0 series-years changed: uploading 0 of 1807964 rows"
+        },
+        {
+          "number": 245,
+          "text": "2026-11-02 21:35:16,334 INFO wp       loaded 1807964 rows: +0 new, 0 revised, 0 removed, 0 series dropped (34s)"
+        },
+        {
+          "number": 246,
+          "text": "2026-11-02 21:35:58,445 INFO ei       parsed 1593 series, 441742 observations (42s)"
+        },
+        {
+          "number": 247,
+          "text": "2026-11-02 21:36:03,200 INFO ei       0 series-years changed: uploading 0 of 226691 rows"
+        },
+        {
+          "number": 248,
+          "text": "2026-11-02 21:36:05,763 INFO ei       loaded 226691 rows: +0 new, 0 revised, 0 removed, 0 series dropped (49s)"
+        },
+        {
+          "number": 249,
+          "text": "2026-11-02 21:37:08,530 INFO pr       parsed 282 series, 77126 observations (63s)"
+        },
+        {
+          "number": 250,
+          "text": "2026-11-02 21:37:12,086 INFO pr       0 series-years changed: uploading 0 of 77126 rows"
+        },
+        {
+          "number": 251,
+          "text": "2026-11-02 21:37:14,611 INFO pr       loaded 77126 rows: +0 new, 0 revised, 0 removed, 0 series dropped (69s)"
+        },
+        {
+          "number": 252,
+          "text": "2026-11-02 21:37:14,871 INFO Schedule unchanged: 16 release runs (next 2026-11-03 20:32:00) + weekly sweep"
+        }
+      ]
+    },
+    {
+      "source_file": "logs/bea.log",
+      "sha256": "37f423c49612c1ca603c1ab4c347fdd96380624168781d07936a894e5c54b515",
+      "lines": [
+        {
+          "number": 5,
+          "text": "2026-10-19 20:30:21,035 INFO Schedule unchanged: 13 release runs (next 2026-10-29 18:02:00) + weekly sweep"
+        },
+        {
+          "number": 10,
+          "text": "2026-10-26 20:30:17,966 INFO Schedule updated: 14 release runs (next 2026-10-29 18:02:00) + weekly sweep"
+        },
+        {
+          "number": 13,
+          "text": "2026-10-28 18:02:14,029 INFO Schedule updated: 14 release runs (next 2026-10-29 18:02:00) + weekly sweep"
+        },
+        {
+          "number": 14,
+          "text": "2026-10-29 18:02:13,549 INFO Release calendar refreshed: 46 dataset releases"
+        },
+        {
+          "number": 15,
+          "text": "2026-10-29 18:02:14,144 INFO Released and not yet loaded: NIPA"
+        },
+        {
+          "number": 16,
+          "text": "2026-10-29 18:02:43,863 INFO NIPA     parsed 10674 series, 3544894 observations (30s)"
+        },
+        {
+          "number": 17,
+          "text": "2026-10-29 18:03:06,919 INFO NIPA     6392 series-years changed: uploading 38597 of 3544894 rows"
+        },
+        {
+          "number": 18,
+          "text": "2026-10-29 18:03:42,272 INFO NIPA     batch 1/1 committed (38597 rows)"
+        },
+        {
+          "number": 19,
+          "text": "2026-10-29 18:03:54,196 INFO NIPA     loaded 3544894 rows: +8421 new, 3278 revised, 0 removed, 0 series dropped (100s)"
+        },
+        {
+          "number": 20,
+          "text": "2026-10-29 18:03:55,366 INFO Schedule updated: 13 release runs (next 2026-11-25 19:02:00) + weekly sweep"
+        }
+      ]
+    },
+    {
+      "source_file": "logs/fred.log",
+      "sha256": "30e0517419537e317ced9cd4564397a955826aa65b2fe649e8469b5d99fa79b0",
+      "lines": [
+        {
+          "number": 182,
+          "text": "2026-11-03 19:33:20,107 INFO Schedule updated: 58 release runs (next 2026-11-04 19:32:00) + weekly sweep"
+        },
+        {
+          "number": 183,
+          "text": "2026-11-04 19:32:36,515 INFO Release calendar refreshed: 58 dataset releases"
+        },
+        {
+          "number": 184,
+          "text": "2026-11-04 19:32:37,129 INFO Released and not yet loaded: FRED"
+        },
+        {
+          "number": 185,
+          "text": "2026-11-04 19:33:05,527 INFO FRED     parsed 41 series, 22674 observations (28s)"
+        },
+        {
+          "number": 186,
+          "text": "2026-11-04 19:33:07,478 INFO FRED     6 series-years changed: uploading 49 of 22674 rows"
+        },
+        {
+          "number": 187,
+          "text": "2026-11-04 19:33:12,355 INFO FRED     batch 1/1 committed (49 rows)"
+        },
+        {
+          "number": 188,
+          "text": "2026-11-04 19:33:14,655 INFO FRED     loaded 22674 rows: +2 new, 3 revised, 0 removed, 0 series dropped (38s)"
+        },
+        {
+          "number": 189,
+          "text": "2026-11-04 19:33:15,588 INFO Schedule updated: 57 release runs (next 2026-11-05 19:32:00) + weekly sweep"
+        }
+      ]
+    }
+  ]
+}

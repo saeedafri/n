@@ -453,9 +453,7 @@ def _warm_people_screening() -> None:
     for category in PEOPLE_EVENT_CATEGORIES:
         get_people_events(category)
     # Then the upkeep loop, on this one thread for the life of the process.
-    # It reads proxies and Form 3s from SEC EDGAR, so EDGAR_DOWNLOADS=0 skips it.
-    if os.getenv("EDGAR_DOWNLOADS", "1").strip() != "0":
-        _people_upkeep_loop()
+    _people_upkeep_loop()
 
 
 # How often the People thread looks for new data. A look that finds nothing
@@ -549,10 +547,6 @@ def _background_warmup_thread():
         # own thread, or it waits minutes behind the calendar and Key Devs warms.
         threading.Thread(target=_warm_store_locations_screening, daemon=True,
                          name="warm-store-locations").start()
-        # ECB FX file: a ~2 s download after a deploy with an empty cache dir, so the
-        # first currency conversion is not the one that waits for it.
-        from data.ecb_fx import read_rates
-        threading.Thread(target=read_rates, daemon=True, name="warm-ecb-fx").start()
         from datetime import date, timedelta
 
         # ── Track 0: Calendar warmup (RUNS FIRST — it's the slowest page and the

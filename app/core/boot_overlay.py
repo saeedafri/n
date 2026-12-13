@@ -12,9 +12,13 @@ already flashed. On slow networks (e.g. STG) it lingers for a second or more.
 The only layer early enough is the static ``index.html`` the server hands the
 browser. We patch it once, at process start, to:
   1. hide the skeleton placeholders outright, and
-  2. paint a branded Coresight overlay (logo + spinner + shimmer) from the very
+  2. paint a branded Coresight overlay (logo + spinner) from the very
      first frame, auto-removed by a tiny inline script the moment real Streamlit
-     content appears.
+     content appears, and
+  3. point the ``<link rel="shortcut icon">`` at the inlined Coresight favicon.
+     Streamlit ships its own default icon (the dark crown) in this file and only
+     applies ``page_icon`` once the websocket connects — so without this the tab
+     shows the crown for the whole boot splash, on every full page reload.
 
 The patch is idempotent and re-applied on every cold start, so it survives a
 ``pip install`` / Streamlit upgrade that would otherwise restore the stock file.
@@ -26,7 +30,7 @@ import pathlib
 
 # Bump this token if the injected markup below changes, so an already-patched
 # (stale) index.html is re-patched instead of skipped.
-_MARKER = "cs-boot-overlay-v6"
+_MARKER = "cs-boot-overlay-v9"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Stale-chunk auto-recovery. After a redeploy, Streamlit's hashed JS chunk names
@@ -43,7 +47,7 @@ _MARKER = "cs-boot-overlay-v6"
 # nav/full-reload path.
 # ─────────────────────────────────────────────────────────────────────────────
 _HEAD_JS = """
-<script id="cs-chunk-recover" data-cs="cs-boot-overlay-v6">
+<script id="cs-chunk-recover" data-cs="cs-boot-overlay-v9">
 (function(){
   var K='__cs_chunk_reload_ts';
   function isChunkErr(m){
@@ -72,7 +76,7 @@ _HEAD_JS = """
 """
 
 _HEAD_CSS = """
-<style id="cs-boot-style" data-cs="cs-boot-overlay-v6">
+<style id="cs-boot-style" data-cs="cs-boot-overlay-v9">
 /* Streamlit's grey skeleton placeholders — never show them, on any page. */
 [data-testid="stSkeleton"],[data-testid="stAppSkeleton"]{display:none!important;}
 /* Branded boot overlay: visible from first paint until real content renders.
@@ -100,23 +104,18 @@ body:has(#cs-boot-overlay:not(.cs-hide)) .cs-page-subspinner{display:none!import
 @keyframes cs-boot-spin{to{transform:rotate(360deg)}}
 #cs-boot-overlay .cs-txt{font-family:Montserrat,'Source Sans Pro',system-ui,sans-serif;
   font-size:14px;font-weight:600;color:#555;letter-spacing:.01em;text-align:center;}
-#cs-boot-overlay .cs-sh{width:108px;height:2px;border-radius:1px;
-  background:linear-gradient(90deg,#ebebeb 25%,#d62e2f 50%,#ebebeb 75%);
-  background-size:200% 100%;animation:cs-boot-sh 1.6s ease infinite;}
-@keyframes cs-boot-sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
 </style>
 """
 
 _BODY_HTML = """
-<div id="cs-boot-overlay" data-cs="cs-boot-overlay-v6">
+<div id="cs-boot-overlay" data-cs="cs-boot-overlay-v9">
   <div class="cs-card">
     <img src="https://production-wordpress-cdn-dpa0g9bzd7b3h7gy.z03.azurefd.net/wp-content/uploads/2023/12/coresight-logo-1.png" alt="Coresight" referrerpolicy="no-referrer">
     <div class="cs-ring"></div>
     <div class="cs-txt" id="cs-boot-txt">Loading</div>
-    <div class="cs-sh"></div>
   </div>
 </div>
-<script data-cs="cs-boot-overlay-v6">
+<script data-cs="cs-boot-overlay-v9">
 (function(){
   var ov=document.getElementById('cs-boot-overlay');
   if(!ov)return;
@@ -183,6 +182,69 @@ try:
 except Exception:
     pass
 
+# Inlined Coresight favicon for the <link rel="shortcut icon"> rewrite below.
+# Best-effort: on any import problem we leave Streamlit's own icon alone.
+try:
+    from utils.brand_assets import CORESIGHT_FAVICON_URI as _FAVICON
+except Exception:
+    _FAVICON = ""
+
+# Patching the <link rel="shortcut icon"> href in index.html brands the tab from
+# the first painted frame, but it does not survive: Streamlit's own JS bundle
+# rewrites that same link ~180ms after load, and `page_icon` from
+# st.set_page_config only lands once the script has run (~1.7s). Measured on
+# production, that left a ~1.5s window showing Streamlit's icon on every full
+# page load.
+#
+# So re-assert it. This script captures the branded href the patch just wrote,
+# then puts it back whenever something swaps in a third-party icon. The CDN URL
+# that `page_icon` resolves to is accepted as valid, so the observer and
+# Streamlit never fight over the same element once the app is up.
+try:
+    from utils.brand_assets import CDN_FAVICON_URL as _CDN_FAVICON
+except Exception:
+    _CDN_FAVICON = ""
+
+_FAVICON_JS = """
+<script id="cs-favicon-pin" data-cs="cs-boot-overlay-v9">
+(function(){
+  var SEL='link[rel="shortcut icon"],link[rel="icon"]';
+  var first=document.querySelector(SEL);
+  var OURS=first?first.getAttribute('href'):'';
+  var CDN=__CDN__;
+  if(!OURS) return;                      // nothing branded to defend
+  function ok(h){
+    if(!h) return false;
+    if(h===OURS) return true;
+    return !!(CDN && h.indexOf(CDN)!==-1);   // page_icon landed — leave it alone
+  }
+  function fix(){
+    try{
+      var l=document.querySelector(SEL);
+      if(!l){
+        l=document.createElement('link');
+        l.setAttribute('rel','shortcut icon');
+        document.head.appendChild(l);
+      }
+      // Only write when it is wrong, so the observer below cannot ping-pong.
+      if(!ok(l.getAttribute('href'))) l.setAttribute('href',OURS);
+    }catch(e){}
+  }
+  fix();
+  try{
+    // Streamlit may mutate the href or replace the element outright.
+    new MutationObserver(fix).observe(document.head,
+      {childList:true,subtree:true,attributes:true,attributeFilter:['href','rel']});
+  }catch(e){}
+  // Backstop for anything the observer misses; stops after the app is well up.
+  var n=0,t=setInterval(function(){ fix(); if(++n>75) clearInterval(t); },200);
+})();
+</script>
+"""
+
+import json as _json
+_FAVICON_JS = _FAVICON_JS.replace("__CDN__", _json.dumps(_CDN_FAVICON or ""))
+
 
 def patch_streamlit_index_html() -> bool:
     """Inject the skeleton-hide CSS + branded boot overlay into Streamlit's
@@ -198,16 +260,30 @@ def patch_streamlit_index_html() -> bool:
 
         # Strip ANY older version of our injection, then re-inject the current one.
         # (A token bump must upgrade the markup, not stack a second overlay.)
-        if "cs-boot-overlay" in html or "cs-chunk-recover" in html:
+        if ("cs-boot-overlay" in html or "cs-chunk-recover" in html
+                or "cs-favicon-pin" in html):
             import re
             html = re.sub(r'<script id="cs-chunk-recover".*?</script>\s*', '', html, flags=re.DOTALL)
             html = re.sub(r'<style id="cs-boot-style".*?</style>\s*', '', html, flags=re.DOTALL)
             html = re.sub(r'<div id="cs-boot-overlay".*?</script>\s*', '', html, flags=re.DOTALL)
+            html = re.sub(r'<script id="cs-favicon-pin".*?</script>\s*', '', html, flags=re.DOTALL)
+
+        # Branded tab icon from the first frame — replace the href on Streamlit's
+        # own <link rel="shortcut icon"> rather than appending a second link (two
+        # icon links leave the winner up to the browser).
+        if _FAVICON:
+            import re
+            html = re.sub(
+                r'(<link\b[^>]*rel="(?:shortcut icon|icon)"[^>]*href=")[^"]*(")',
+                lambda m: m.group(1) + _FAVICON + m.group(2),
+                html,
+            )
 
         if "</head>" in html:
             # Chunk-recovery script FIRST (registers error handlers before module
             # scripts run), then the skeleton-hide + boot-overlay CSS.
-            html = html.replace("</head>", _HEAD_JS + _HEAD_CSS + "</head>", 1)
+            _pin = _FAVICON_JS if _FAVICON else ""
+            html = html.replace("</head>", _HEAD_JS + _HEAD_CSS + _pin + "</head>", 1)
         if "<body>" in html:
             html = html.replace("<body>", "<body>" + _BODY_HTML, 1)
 

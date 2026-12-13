@@ -20,7 +20,7 @@ import streamlit as st
 from core.database import db_manager
 from utils.server_logger import log_error, log_structured_error
 from utils.persist import persistent, bind_ram_clear
-from data import ecb_fx
+from utils.earnings_cache import cached as earnings_cached
 from utils.constants import get_exchange_code, is_yahoo_suffix, yahoo_symbol
 
 
@@ -2542,75 +2542,30 @@ class EarningsCallRepository:
     """Repository for coreiq_av_earnings_call_transcripts table."""
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
     def get_companies_with_earnings() -> List[Dict[str, str]]:
-        """Get only companies that have earnings call transcripts (cached 10 min).
+        """Companies with populated transcripts, refreshed from MySQL every minute.
 
-        PERFORMANCE OPTIMIZATION:
-        1. Distinct tickers via disk materialization (avoids ~23s cold DISTINCT on restart)
-        2. Use CACHED companies map for name lookup (no DB query!)
-
-        Returns:
-            List of dicts with 'ticker' and 'name' keys.
+        The company dropdown must not use a persisted list derived from the
+        transcript mirror: missing tickers would make their calls inaccessible.
+        Company names are read in the same query and share its expiry boundary.
         """
-        import pandas as pd
-        from utils.materialize import materialized_or_build
         from utils.server_logger import log_db_timing
         total_start = time.perf_counter()
-
-        def _build_earnings_tickers_df() -> pd.DataFrame:
-            query = """
-                SELECT DISTINCT ticker
-                FROM coreiq_av_earnings_call_transcripts
-                WHERE has_transcript = 1
-                ORDER BY ticker
-            """
-            _t0 = time.perf_counter()
-            results = _news_run(query, {}, "tx")
-            tickers = [row['ticker'] for row in results if row['ticker']]
-            log_db_timing(
-                "get_companies_with_earnings.distinct_tickers",
-                "coreiq_av_earnings_call_transcripts",
-                (time.perf_counter() - _t0) * 1000,
-                rows=len(tickers),
-            )
-            return pd.DataFrame({'ticker': tickers})
-
-        # Step 1: tickers from disk materialization or live DISTINCT
-        step_start = time.perf_counter()
-        _sources = [{"table": "coreiq_av_earnings_call_transcripts", "signal": None}]
-        tickers_df = materialized_or_build(
-            "earnings_transcript_tickers", _build_earnings_tickers_df, _sources
-        , clear=lambda: EarningsCallRepository.get_companies_with_earnings.clear())
-        tickers = tickers_df['ticker'].tolist()
-        step1_ms = (time.perf_counter() - step_start) * 1000
-        log_db_timing(
-            "get_companies_with_earnings.tickers_resolved",
-            "coreiq_av_earnings_call_transcripts",
-            step1_ms,
-            rows=len(tickers),
-        )
-
-        # Step 2: Use CACHED companies map for name lookup (FAST!)
-        step_start = time.perf_counter()
-        companies_map = CompanyRepository.get_companies_map()
-        step2_ms = (time.perf_counter() - step_start) * 1000
-        log_db_timing("get_companies_with_earnings.companies_map", "coreiq_companies", step2_ms, rows=len(companies_map))
-
-        # Step 3: Build company list
-        companies = []
-        for ticker in tickers:
-            company = companies_map.get(ticker)
-            if company:
-                display_name = company['name_coresight'] or ticker
-                companies.append({
-                    'ticker': ticker,
-                    'name': _format_company_name(display_name)
-                })
-            else:
-                companies.append({'ticker': ticker, 'name': ticker})
-
+        query = """
+            SELECT t.ticker,
+                   MAX(COALESCE(NULLIF(c.name_coresight, ''), c.name, t.ticker)) AS name
+            FROM (SELECT DISTINCT ticker FROM coreiq_av_earnings_call_transcripts
+                  WHERE has_transcript = 1) t
+            LEFT JOIN coreiq_companies c ON c.ticker = t.ticker
+            GROUP BY t.ticker
+            ORDER BY t.ticker
+        """
+        results = db_manager.execute_query_readonly_raising(query, {})
+        companies = [{'ticker': row['ticker'],
+                      'name': _format_company_name(row.get('name') or row['ticker'])}
+                     for row in results if row.get('ticker')]
         companies.sort(key=lambda x: x['name'].lower())
 
         total_ms = (time.perf_counter() - total_start) * 1000
@@ -2636,10 +2591,8 @@ class EarningsCallRepository:
             return None
 
     @staticmethod
-    # 1h: a (ticker, year, quarter) transcript does not change once ingested and a
-    # new quarter is a new key; at 60s nearly every visit re-read the full
-    # transcript text (~0.9s) before the page could render.
-    @st.cache_data(ttl=3600, show_spinner=False)
+    # Bound freshness even when a formerly empty quarter gains a transcript.
+    @earnings_cached
     @_log_query_time
     def get_earnings_calls(
         ticker: Optional[str] = None,
@@ -2705,7 +2658,7 @@ class EarningsCallRepository:
 
         # Execute query
         query_start = time.perf_counter()
-        results = _news_run(query, params, "tx")
+        results = db_manager.execute_query_readonly_raising(query, params)
         query_ms = (time.perf_counter() - query_start) * 1000
         log_db_timing("get_earnings_calls.query", "coreiq_av_earnings_call_transcripts", query_ms, rows=len(results), ticker=str(ticker or ''))
 
@@ -2734,6 +2687,7 @@ class EarningsCallRepository:
         return earnings_calls
 
     @staticmethod
+    @earnings_cached
     @_log_query_time
     def get_earnings_call_by_id(earnings_id: int) -> Optional[EarningsCall]:
         """Get a single earnings call by ID."""
@@ -2754,7 +2708,7 @@ class EarningsCallRepository:
             WHERE id = :id
             LIMIT 1
         """
-        results = _news_run(query, {"id": earnings_id}, "tx")
+        results = db_manager.execute_query_readonly_raising(query, {"id": earnings_id})
 
         if not results:
             return None
@@ -2775,10 +2729,10 @@ class EarningsCallRepository:
         )
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
     def get_available_years(ticker: str) -> List[int]:
-        """Get distinct years that have transcripts for a given company (cached 10 min).
+        """Get distinct years that have transcripts for a given company (cached 1 min).
 
         Args:
             ticker: Company ticker (required)
@@ -2797,7 +2751,7 @@ class EarningsCallRepository:
               AND ticker = :ticker
             ORDER BY year DESC
         """
-        results = _news_run(query, {'ticker': ticker}, "tx")
+        results = db_manager.execute_query_readonly_raising(query, {'ticker': ticker})
         years = [row['year'] for row in results]
         elapsed_ms = (time.perf_counter() - start) * 1000
         log_db_timing("get_available_years", "coreiq_av_earnings_call_transcripts", elapsed_ms, rows=len(years), ticker=ticker)
@@ -2805,10 +2759,10 @@ class EarningsCallRepository:
         return years
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
     def get_available_quarters(ticker: str, year) -> List[str]:
-        """Get distinct quarters that have transcripts for a company+year (cached 10 min).
+        """Get distinct quarters that have transcripts for a company+year (cached 1 min).
 
         Args:
             ticker: Company ticker (required)
@@ -2830,7 +2784,7 @@ class EarningsCallRepository:
               AND year = :year
             ORDER BY q
         """
-        results = _news_run(query, {'ticker': ticker, 'year': year_int}, "tx")
+        results = db_manager.execute_query_readonly_raising(query, {'ticker': ticker, 'year': year_int})
         quarters = [f"Q{row['q']}" for row in results]
         elapsed_ms = (time.perf_counter() - start) * 1000
         log_db_timing("get_available_quarters", "coreiq_av_earnings_call_transcripts", elapsed_ms, rows=len(quarters), ticker=ticker)
@@ -2838,11 +2792,14 @@ class EarningsCallRepository:
         return quarters
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
-    @persistent("ec_years_quarters")
     def get_years_and_quarters(ticker: str) -> Dict[int, List[str]]:
-        """Get all year→quarters combos for a ticker in ONE query (saves 1 round-trip).
+        """Get available periods directly from MySQL, cached in memory for one minute.
+
+        A disk-persisted list built from an outdated mirror can be marked current
+        by MySQL write times and survive deployments. Never persist this list or
+        derive it from the mirror: it controls access to newly ingested calls.
 
         Returns:
             Dict mapping year (int) to list of quarter strings ['Q1','Q2',...]
@@ -2859,7 +2816,7 @@ class EarningsCallRepository:
               AND ticker = :ticker
             ORDER BY year DESC, q ASC
         """
-        results = _news_run(query, {'ticker': ticker}, "tx")
+        results = db_manager.execute_query_readonly_raising(query, {'ticker': ticker})
         mapping: Dict[int, List[str]] = {}
         for row in results:
             yr = row['year']
@@ -2872,10 +2829,10 @@ class EarningsCallRepository:
         return mapping
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
     def get_all_available_years() -> List[int]:
-        """Get all distinct years that have transcripts across all companies (cached 10 min)."""
+        """Get all distinct years that have transcripts across all companies (cached for the shared generation)."""
         from utils.server_logger import log_db_timing
         import time
         start = time.perf_counter()
@@ -2886,7 +2843,7 @@ class EarningsCallRepository:
             WHERE has_transcript = 1
             ORDER BY year DESC
         """
-        results = _news_run(query, {}, "tx")
+        results = db_manager.execute_query_readonly_raising(query, {})
         years = [row['year'] for row in results]
         elapsed_ms = (time.perf_counter() - start) * 1000
         log_db_timing("get_all_available_years", "coreiq_av_earnings_call_transcripts", elapsed_ms, rows=len(years))
@@ -2894,7 +2851,7 @@ class EarningsCallRepository:
         return years
 
     @staticmethod
-    @st.cache_data(ttl=60, show_spinner=False)
+    @earnings_cached
     def _mysql_transcript_signature() -> Tuple[int, int, Optional[str]]:
         """What the local copy must hold to answer a search in this Earnings generation:
         searchable transcripts (count, newest id) and the newest fetched_at_utc in the table,
@@ -2911,8 +2868,8 @@ class EarningsCallRepository:
     def _local_copy_current() -> bool:
         """True when the local copy holds exactly MySQL's searchable transcripts.
 
-        Earnings Calls reads MySQL as its source of truth (MIP-STG: one shared one-minute generation,
-        utils/earnings_cache.py; here a 60 s cache). The local index answers a search only when the copy matches
+        Earnings Calls reads MySQL as its source of truth (one shared one-minute generation,
+        utils/earnings_cache.py). The local index answers a search only when the copy matches
         MySQL's signature for that generation; otherwise the search reads MySQL."""
         from data import news_mirror
         local = news_mirror.transcript_state()
@@ -3100,8 +3057,9 @@ class EarningsCallRepository:
                                  operation="transcript_local_metadata")
             return None
 
+
     @staticmethod
-    @st.cache_data(ttl=120, show_spinner=False)
+    @earnings_cached
     @_log_query_time
     def search_transcripts_fulltext(
         keyword: str,
@@ -3195,6 +3153,7 @@ class EarningsCallRepository:
         return rows
 
     @staticmethod
+    @earnings_cached
     def search_transcript_windows_for_export(
         keyword: str,
         ticker: Optional[str] = None,
@@ -3355,56 +3314,25 @@ class EarningsCallRepository:
     _TRANSCRIPT_DOC_TYPES = ('transcript-Q1', 'transcript-Q2', 'transcript-Q3', 'transcript-Q4')
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     def get_non_sec_transcript_companies() -> List[Dict[str, str]]:
-        """Get companies that have transcript PDFs in coreiq_filing_metrics_v5 (cached 10 min).
+        """Get companies that have transcript PDFs in coreiq_filing_metrics_v5 (cached for the shared generation).
 
         Uses company_name directly from coreiq_filing_metrics_v5 (ticker+company_name is
         the unique composite — ticker alone is NOT unique across sources).
         """
-        import pandas as pd
-        import time as _t
-        from utils.materialize import materialized_or_build
         from utils.server_logger import log_db_timing
+        import time as _t
         _start = _t.perf_counter()
-
-        def _build_non_sec_df() -> pd.DataFrame:
-            query = """
-                SELECT DISTINCT ticker, company_name FROM coreiq_filing_metrics_v5
-                WHERE doc_type IN ('transcript-Q1','transcript-Q2','transcript-Q3','transcript-Q4')
-                ORDER BY company_name
-            """
-            _t0 = _t.perf_counter()
-            results = db_manager.execute_query_readonly(query)
-            log_db_timing(
-                "get_non_sec_transcript_companies.query",
-                "coreiq_filing_metrics_v5",
-                (_t.perf_counter() - _t0) * 1000,
-                rows=len(results),
-            )
-            rows = [
-                {'ticker': r.get('ticker'), 'company_name': r.get('company_name') or r.get('ticker')}
-                for r in results if r.get('ticker')
-            ]
-            return pd.DataFrame(rows)
-
-        # Scope the freshness check to the transcript subset (106 rows, ~0.3s)
-        # instead of COUNT(*) over the whole 12.5M-row table (65s cold on STG,
-        # and it changed every ingest so the disk cache never hit → the 63s
-        # blocker on earnings_calls/home/logs landing).
-        _sources = [{
-            "table": "coreiq_filing_metrics_v5",
-            "where": ("doc_type IN ('transcript-Q1','transcript-Q2',"
-                      "'transcript-Q3','transcript-Q4')"),
-            # Content checksum of those rows: v5 is written every few seconds by the
-            # filings ingest, and a count-only signal made every write a rebuild.
-            "signal": "SUM(CRC32(CONCAT_WS('|', id, ticker, IFNULL(company_name, ''), doc_type)))",
-        }]
-        df = materialized_or_build("non_sec_transcript_companies", _build_non_sec_df, _sources, clear=lambda: EarningsCallRepository.get_non_sec_transcript_companies.clear())
+        rows = db_manager.execute_query_readonly_raising("""
+            SELECT DISTINCT ticker, company_name FROM coreiq_filing_metrics_v5
+            WHERE doc_type IN ('transcript-Q1','transcript-Q2','transcript-Q3','transcript-Q4')
+            ORDER BY company_name
+        """, {})
 
         companies = []
         _seen_tickers = set()
-        for _, row in df.iterrows():
+        for row in rows:
             ticker = row.get('ticker')
             cname = row.get('company_name') or ticker
             if ticker and ticker not in _seen_tickers:
@@ -3417,7 +3345,7 @@ class EarningsCallRepository:
         return companies
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     def get_non_sec_transcript_years_and_quarters(ticker: str) -> Dict[int, List[str]]:
         """Get all year->quarters for NON-SEC transcripts in ONE query.
 
@@ -3433,7 +3361,7 @@ class EarningsCallRepository:
               AND doc_type IN ('transcript-Q1','transcript-Q2','transcript-Q3','transcript-Q4')
             ORDER BY report_fiscal_year DESC, doc_type ASC
         """
-        results = db_manager.execute_query_readonly(query, {'ticker': ticker})
+        results = db_manager.execute_query_readonly_raising(query, {'ticker': ticker})
         mapping: Dict[int, List[str]] = {}
         for row in results:
             yr = row.get('report_fiscal_year')
@@ -6229,9 +6157,7 @@ class RatiosRepository:
         return scores
 
 class ForexRepository:
-    """Currency conversion rates: ECB reference rates (data/ecb_fx.py) first, the
-    Alpha Vantage table coreiq_av_forex_daily only when the ECB file is unavailable
-    or does not quote the currency."""
+    """Repository for currency conversion rates from coreiq_av_forex_daily table."""
 
     @staticmethod
     @st.cache_data(ttl=3600, show_spinner=False)
@@ -6250,11 +6176,6 @@ class ForexRepository:
         """
         if from_currency == to_currency:
             return 1.0
-
-        pair = ecb_fx.pair_series(ecb_fx.read_rates(), from_currency, to_currency)
-        rate = ecb_fx.rate_on(pair, as_of_date) if pair is not None else None
-        if rate is not None:
-            return rate
 
         # Query the forex table for the most recent rate
         if as_of_date:
@@ -6302,9 +6223,6 @@ class ForexRepository:
         """Currencies that from_currency can be directly converted TO (no reverse/bridge).
         The from_currency itself is always included first (= no conversion, rate 1.0).
         """
-        quoted = ecb_fx.quoted_currencies(ecb_fx.read_rates())
-        if from_currency in quoted:
-            return [from_currency] + [c for c in quoted if c != from_currency]
         query = """
             SELECT DISTINCT to_currency
             FROM coreiq_av_forex_daily
@@ -6322,9 +6240,6 @@ class ForexRepository:
         """Currencies that can be directly converted TO to_currency (no reverse/bridge).
         The to_currency itself is always included first (= no conversion, rate 1.0).
         """
-        quoted = ecb_fx.quoted_currencies(ecb_fx.read_rates())
-        if to_currency in quoted:
-            return [to_currency] + [c for c in quoted if c != to_currency]
         query = """
             SELECT DISTINCT from_currency
             FROM coreiq_av_forex_daily
@@ -6362,10 +6277,6 @@ class ForexRepository:
 
         if not as_of_dates:
             return {}
-
-        pair = ecb_fx.pair_series(ecb_fx.read_rates(), from_currency, to_currency)
-        if pair is not None:
-            return {d: ecb_fx.rate_on(pair, d) or 1.0 for d in as_of_dates}
 
         # Build a query that fetches the closest rate on or before each date
         # We use a lateral-join style approach via a subquery for each date
@@ -8314,7 +8225,7 @@ class AVFinancialsEarningsRepository:
             return None
 
     @staticmethod
-    @st.cache_data(ttl=3600, show_spinner=False)
+    @earnings_cached
     def get_earnings_date_pair_for_fiscal_quarter_ends(
         ticker: str,
         fiscal_quarter_end_iso_tuple: Tuple[str, ...],
@@ -8333,7 +8244,7 @@ class AVFinancialsEarningsRepository:
         for i, d in enumerate(date_list):
             params[f"fd{i}"] = d.isoformat()
 
-        norm_rows = db_manager.execute_query_readonly(
+        norm_rows = db_manager.execute_query_readonly_raising(
             f"""
             SELECT reported_date, fiscal_date_ending
             FROM coreiq_av_financials_earnings
@@ -8359,7 +8270,7 @@ class AVFinancialsEarningsRepository:
             if rd and fde and fde in end_set:
                 return (rd, fde)
 
-        blob_rows = db_manager.execute_query_readonly(
+        blob_rows = db_manager.execute_query_readonly_raising(
             """
             SELECT raw_json
             FROM coreiq_av_financials_earnings
@@ -9647,7 +9558,7 @@ class EarningsCalendarRepository:
         if not ticker or not announcement_date:
             return None
         ed_str = announcement_date.isoformat() if hasattr(announcement_date, "isoformat") else str(announcement_date)[:10]
-        rows = db_manager.execute_query_readonly(
+        rows = db_manager.execute_query_readonly_raising(
             """
             SELECT fiscal_quarter_ending
             FROM coreiq_nasdaq_earnings_calendar
@@ -9848,7 +9759,7 @@ class EarningsCalendarRepository:
                     LIMIT 1
                 """
 
-            rows = db_manager.execute_query_readonly(query, {
+            rows = db_manager.execute_query_readonly_raising(query, {
                 "ticker": ticker,
                 "today": today_str,
                 "fqe_window_start": fqe_window_start,
@@ -9935,7 +9846,7 @@ class EarningsCalendarRepository:
                           AND ec.earnings_date > :today
                     """
 
-                rows = db_manager.execute_query_readonly(
+                rows = db_manager.execute_query_readonly_raising(
                     candidate_query,
                     {"ticker": ticker, "today": today_str, **fqe_params},
                 )
@@ -9964,7 +9875,7 @@ class EarningsCalendarRepository:
             ORDER BY priority ASC, earnings_date DESC
             LIMIT 1
         """
-        rows = db_manager.execute_query_readonly(query, {
+        rows = db_manager.execute_query_readonly_raising(query, {
             "ticker": ticker,
             "fqe_str": fqe_str,
             "fqe_window_start": fqe_window_start,
@@ -9999,7 +9910,7 @@ class EarningsCalendarRepository:
     @staticmethod
     def _nasdaq_report_date_for_fqe(ticker, fqe) -> "Optional[date]":
         """Announcement date from the NASDAQ calendar for a given `fiscal_quarter_ending` label."""
-        rows = db_manager.execute_query_readonly(
+        rows = db_manager.execute_query_readonly_raising(
             """
             SELECT MAX(earnings_date) AS d
             FROM coreiq_nasdaq_earnings_calendar
@@ -10015,7 +9926,7 @@ class EarningsCalendarRepository:
         return d.date() if isinstance(d, datetime) else d
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     def _fiscal_numbering_convention(ticker: str, fye_month: int) -> Optional[str]:
         """Return 'start' or 'end': whether AV numbers this company's fiscal year by the calendar
         year it STARTS in (e.g. TGT) or ENDS in (e.g. WMT). Two companies can share a fiscal-year-end
@@ -10031,7 +9942,7 @@ class EarningsCalendarRepository:
         """
         if not ticker or not fye_month:
             return None
-        trs = _news_run(
+        trs = db_manager.execute_query_readonly_raising(
             """
             SELECT year, q
             FROM coreiq_av_earnings_call_transcripts
@@ -10039,11 +9950,10 @@ class EarningsCalendarRepository:
             ORDER BY year DESC, q DESC
             """,
             {"ticker": ticker},
-            "tx",
         ) or []
         if not trs:
             return None
-        nas_rows = db_manager.execute_query_readonly(
+        nas_rows = db_manager.execute_query_readonly_raising(
             """
             SELECT fiscal_quarter_ending AS fqe, MAX(earnings_date) AS d
             FROM coreiq_nasdaq_earnings_calendar
@@ -10077,9 +9987,25 @@ class EarningsCalendarRepository:
         return None
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
+    def _transcript_fiscal_year_end(ticker: str) -> str:
+        """Bounded per-company header lookup, sharing the transcript generation."""
+        rows = db_manager.execute_query_readonly_raising("""
+            SELECT fiscal_year_end FROM coreiq_av_company_overview
+            WHERE ticker = :ticker AND fiscal_year_end IS NOT NULL
+              AND fiscal_year_end != '' LIMIT 1
+        """, {"ticker": ticker})
+        if rows:
+            return rows[0]['fiscal_year_end']
+        rows = db_manager.execute_query_readonly_raising("""
+            SELECT payload_json FROM coreiq_yf_company_overview
+            WHERE ticker = :ticker ORDER BY ingested_at DESC LIMIT 1
+        """, {"ticker": ticker})
+        return (_extract_yf_fiscal_year_end(rows[0].get('payload_json')) if rows else None) or 'December'
+
+    @staticmethod
+    @earnings_cached
     @_log_query_time
-    @persistent("ec_event_dates")
     def get_earnings_event_dates(
         ticker: str,
         fiscal_q: int,
@@ -10096,10 +10022,7 @@ class EarningsCalendarRepository:
             "september": 9, "october": 10, "november": 11, "december": 12,
         }
 
-        try:
-            fye_map = EarningsCalendarRepository._get_fiscal_year_end_map()
-        except Exception:
-            fye_map = {}
+        fye_map = {ticker: EarningsCalendarRepository._transcript_fiscal_year_end(ticker)}
         fye_name = fye_map.get(ticker, "December")
         fye_month = _MONTH_NAME_TO_NUM.get(fye_name.lower(), 12)
 
@@ -10126,8 +10049,9 @@ class EarningsCalendarRepository:
                 f"[EC] convention resolve failed for {ticker} "
                 f"{report_fiscal_year}Q{fiscal_q}: {_conv_err}"
             )
+            raise
 
-        transcript_rows = db_manager.execute_query_readonly(
+        transcript_rows = db_manager.execute_query_readonly_raising(
             """
             SELECT has_transcript
             FROM coreiq_av_earnings_call_transcripts
@@ -10176,9 +10100,8 @@ class EarningsCalendarRepository:
         return ev["report_date"] if ev else None
 
     @staticmethod
-    @st.cache_data(ttl=21600, show_spinner=False)
+    @earnings_cached
     @_log_query_time
-    @persistent("ec_display_period")
     def get_earnings_display_period(
         ticker: str,
         earnings_date,
@@ -10199,7 +10122,7 @@ class EarningsCalendarRepository:
         else:
             earnings_date_str = str(earnings_date)[:10]
 
-        rows = db_manager.execute_query_readonly(
+        rows = db_manager.execute_query_readonly_raising(
             """
             SELECT fiscal_quarter_ending
             FROM coreiq_nasdaq_earnings_calendar
@@ -10245,10 +10168,7 @@ class EarningsCalendarRepository:
         if not fqe_month:
             return None
 
-        try:
-            fye_map = EarningsCalendarRepository._get_fiscal_year_end_map()
-        except Exception:
-            fye_map = {}
+        fye_map = {ticker: EarningsCalendarRepository._transcript_fiscal_year_end(ticker)}
 
         fye_name = fye_map.get(ticker, "December")
         fye_month = month_name_to_num.get(str(fye_name).lower(), 12)
@@ -15520,12 +15440,135 @@ class ExecutiveCompensationRepository:
                 pass
             return []
 
-    # The bulk ALL-YEARS fetches that used to live here (get_sec_all_compensation
-    # / get_yf_all_compensation) are gone. People Screening now reads one
-    # materialized frame from data/people_service.py instead: they were keyed on
-    # the ticker tuple, so every criteria edit re-paid ~6s of DB time, and the YF
-    # one dropped any officer with no totalPay (343 of 516). The two methods above
-    # stay — the Company Profile tab wants the latest year for ONE ticker.
+    # ── ALL-YEARS data for SEC tickers (People Screening tab) ────────────────
+
+    @staticmethod
+    @st.cache_data(ttl=21600, show_spinner=False)
+    def get_sec_all_compensation(tickers: Tuple[str, ...]) -> List[Dict[str, Any]]:
+        """Return ALL historical compensation rows for a set of SEC tickers.
+
+        Args:
+            tickers: Tuple of ticker strings (must be tuple for st.cache_data key).
+
+        Returns:
+            List of dicts with keys:
+                ticker, executive_name, position, compensation_year,
+                salary, bonus, stock_awards, total_compensation  (raw floats)
+        """
+        if not tickers:
+            return []
+        try:
+            placeholders = ", ".join([f":t{i}" for i in range(len(tickers))])
+            params = {f"t{i}": t for i, t in enumerate(tickers)}
+            query = f"""
+                SELECT ticker, executive_name, position, compensation_year,
+                       salary, bonus, stock_awards, total_compensation
+                FROM coreiq_executives_compensation
+                WHERE ticker IN ({placeholders})
+                ORDER BY ticker, compensation_year DESC,
+                         CAST(COALESCE(NULLIF(total_compensation,''),'0') AS UNSIGNED) DESC
+            """
+            rows = db_manager.execute_query_readonly(query, params)
+            result = []
+            _ff = ExecutiveCompensationRepository._to_float
+            for r in rows:
+                salary  = _ff(r.get("salary"))
+                bonus   = _ff(r.get("bonus"))
+                stock   = _ff(r.get("stock_awards"))
+                total   = _ff(r.get("total_compensation"))
+                # Skip rows with absolutely no money data
+                if salary is None and bonus is None and stock is None and total is None:
+                    continue
+                result.append({
+                    "ticker":             r.get("ticker"),
+                    "executive_name":     r.get("executive_name") or "",
+                    "position":           r.get("position") or "",
+                    "compensation_year":  r.get("compensation_year") or "",
+                    "salary":             salary,
+                    "bonus":              bonus,
+                    "stock_awards":       stock,
+                    "total_compensation": total,
+                })
+            return result
+        except Exception as e:
+            try:
+                from utils.server_logger import log_structured_error
+                log_structured_error(e, page="repository",
+                                     component="ExecutiveCompensationRepository",
+                                     operation="get_sec_all_compensation")
+            except Exception:
+                pass
+            return []
+
+    # ── YF compensation for bulk tickers (People Screening tab) ─────────────
+
+    @staticmethod
+    @st.cache_data(ttl=21600, show_spinner=False)
+    def get_yf_all_compensation(tickers: Tuple[str, ...]) -> List[Dict[str, Any]]:
+        """Return companyOfficers for all YF tickers in bulk.
+
+        Returns a list of dicts with keys:
+            ticker, executive_name, position, compensation_year, total_pay (float)
+        """
+        if not tickers:
+            return []
+        try:
+            import json as _json
+            placeholders = ", ".join([f":t{i}" for i in range(len(tickers))])
+            params = {f"t{i}": t for i, t in enumerate(tickers)}
+            # Use ROW_NUMBER to pick ONLY the latest ingested_at row per ticker.
+            # Without this, coreiq_yf_company_overview returns 57-86 rows per
+            # ticker (one per daily ETL run) → every officer appears ~80 times.
+            query = f"""
+                SELECT ticker, payload_json
+                FROM (
+                    SELECT ticker, payload_json,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY ticker
+                               ORDER BY ingested_at DESC
+                           ) AS _rn
+                    FROM coreiq_yf_company_overview
+                    WHERE ticker IN ({placeholders})
+                ) _ranked
+                WHERE _rn = 1
+            """
+            rows = db_manager.execute_query_readonly(query, params)
+            result = []
+            _ff = ExecutiveCompensationRepository._to_float
+            for r in rows:
+                tk = r.get("ticker", "")
+                payload = r.get("payload_json")
+                if not payload:
+                    continue
+                try:
+                    data = _json.loads(payload)
+                    officers = data.get("info", {}).get("companyOfficers", [])
+                    for o in officers:
+                        total_pay = _ff(o.get("totalPay"))
+                        # Skip officers with no pay data
+                        if total_pay is None:
+                            continue
+                        _fy = o.get("fiscalYear")
+                        _year = str(int(_fy)) if _fy is not None and str(_fy) not in ("", "0", "None") else ""
+                        result.append({
+                            "ticker":            tk,
+                            "executive_name":    o.get("name") or "",
+                            "position":          o.get("title") or "",
+                            "compensation_year": _year,
+                            "total_pay":         total_pay,
+                        })
+                except Exception:
+                    continue
+            return result
+        except Exception as e:
+            try:
+                from utils.server_logger import log_structured_error
+                log_structured_error(e, page="repository",
+                                     component="ExecutiveCompensationRepository",
+                                     operation="get_yf_all_compensation")
+            except Exception:
+                pass
+            return []
 
 
 # =============================================================================
@@ -15574,8 +15617,6 @@ bind_ram_clear("market_cap_chart", lambda: StockQuoteRepository.get_market_cap_c
 bind_ram_clear("company_overview", lambda: CompanyOverviewRepository.get_company_overview.clear())
 bind_ram_clear("reported_currency", lambda: IncomeStatementRepository.get_reported_currency.clear())
 bind_ram_clear("fx_to_currencies", lambda: ForexRepository.get_to_currencies.clear())
-bind_ram_clear("ec_years_quarters", lambda: EarningsCallRepository.get_years_and_quarters.clear())
-bind_ram_clear("ec_display_period", lambda: EarningsCalendarRepository.get_earnings_display_period.clear())
 bind_ram_clear("ec_available_tickers", lambda: EarningsCalendarRepository.get_available_tickers.clear())
 bind_ram_clear("companies_rows", lambda: CompanyRepository.get_companies_rows.clear())
 bind_ram_clear("companies_map", lambda: CompanyRepository.get_companies_map.clear())
@@ -15622,5 +15663,4 @@ bind_ram_clear("ratings_rows", lambda: RatingsDataRepository._fetch_all_rows.cle
 bind_ram_clear("exec_compensation", lambda: ExecutiveCompensationRepository.get_sec_latest_compensation.clear())
 bind_ram_clear("segment_intl_count", lambda: SegmentDataRepository._international_geo_member_count.clear())
 bind_ram_clear("segment_annual_revenue", lambda: SegmentDataRepository._annual_revenue_rows.clear())
-bind_ram_clear("ec_event_dates", lambda: EarningsCalendarRepository.get_earnings_event_dates.clear())
 bind_ram_clear("filing_metrics_prefetch", lambda: FilingMetricRepository._prefetch_filing_metrics.clear())

@@ -1,0 +1,18 @@
+[
+  {
+    "source": "bls",
+    "dataset": "la",
+    "scoped_series": 2,
+    "existing_series_years": 102,
+    "scope_correct": true,
+    "warehouse_writes": 0
+  },
+  {
+    "source": "bea",
+    "dataset": "NIPA",
+    "scoped_series": 2,
+    "existing_series_years": 196,
+    "scope_correct": true,
+    "warehouse_writes": 0
+  }
+]

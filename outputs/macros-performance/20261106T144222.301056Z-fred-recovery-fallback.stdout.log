@@ -1,0 +1,8 @@
+2026-11-06 20:12:52,842 INFO Release calendar refreshed: 56 dataset releases
+2026-11-06 20:12:53,403 INFO Released and not yet loaded: FRED
+2026-11-06 20:13:06,139 INFO FRED     parsed 41 series, 22675 observations (13s)
+2026-11-06 20:13:08,426 INFO FRED     3 series-years changed: uploading 33 of 22675 rows
+2026-11-06 20:13:13,919 INFO FRED     batch 1/1 committed (33 rows)
+2026-11-06 20:13:16,665 INFO FRED     loaded 22675 rows: +1 new, 2 revised, 0 removed, 0 series dropped (23s)
+2026-11-06 20:13:45,142 INFO Macro report status=DATA_UPDATED sent=True reason=
+run: DATA_UPDATED; 1 sources; 1 dataset checks; 78s

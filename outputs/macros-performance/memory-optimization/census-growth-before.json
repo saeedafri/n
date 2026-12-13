@@ -1,0 +1,10 @@
+{
+  "scope": "Census growth transform only; synthetic600000rows,300series,2000months; noDB/network",
+  "version": "before",
+  "rows": 600000,
+  "seconds": 0.21306674999868846,
+  "process_peak_rss_mib": 321.296875,
+  "function_sha256": "31d57444a3be385b7f4595b16a0755ee8f40b107471291808e2b6907e2e52b2b",
+  "output_sha256": "8634b534d0d7a61fcd9181c262dfaef82dfd0ba952f1a7cf54e781e00d755c29",
+  "growth_sha256": "cbaeede234097f4685969d144872e400a8ce7fc317e66f952a2984ae12113bf0"
+}

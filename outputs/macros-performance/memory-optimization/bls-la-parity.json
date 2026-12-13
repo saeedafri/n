@@ -1,0 +1,15 @@
+{
+  "scope": "all13publishedBLSLAfiles;cachereplayonly;noDB/network/SMTP",
+  "raw_rows": 16082998,
+  "canonical_rows": 15665539,
+  "series": 33985,
+  "all32bucket_rows_growth_and_chunk_sha256_match": true,
+  "metadata_sha256_match": true,
+  "stats_sha256_match": true,
+  "before_processing_seconds": 20.07443445899844,
+  "after_processing_seconds": 25.817194291994383,
+  "before_peak_rss_mib": 3623.109375,
+  "after_peak_rss_mib": 404.8125,
+  "memory_reduction_percent": 88.8269312874387,
+  "limits": "CachedCPU/localIOreplayonly;downloadandSQLexcluded;sourceparameteridsdeterministic;nomissingrowsdropped;wallminuschecksumincludespartitionreads"
+}

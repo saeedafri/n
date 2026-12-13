@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-05",
+  "environment": "isolated local native MIP preview with staging reads; existing local auth bypass",
+  "shared_heading": {
+    "brand": "CORESIGHT MARKET INTELLIGENCE PLATFORM",
+    "page": "Macro Data",
+    "navigation": "Macros",
+    "font_family": "Montserrat",
+    "brand_size_px": 24,
+    "page_size_px": 28,
+    "brand_color": "#d62e2f",
+    "page_color": "#323232"
+  },
+  "browser": {
+    "javascript_errors": 0,
+    "desktop_width": 1470,
+    "mobile_width": 390,
+    "mobile_scroll_width": 390,
+    "mobile_summary_columns": 2,
+    "coverage_tab": true,
+    "source_count": 4,
+    "dataset_count": 43,
+    "fred_deep_link": true,
+    "date_controls": true,
+    "search_inputs": 0,
+    "actual_xlsx_download": true
+  },
+  "xlsx": {
+    "tabs": [
+      "Scope",
+      "Coverage",
+      "Series",
+      "Census Observations"
+    ],
+    "coverage_rows": 43,
+    "selected_series": 1,
+    "observations": 417,
+    "first_period": "1992-01-01",
+    "last_period": "2026-09-01",
+    "zip_integrity": "passed"
+  },
+  "checks": {
+    "native_page": 4,
+    "package": 9,
+    "scheduler": 14,
+    "activation": 5,
+    "isolated_startup_logging_cases": 5,
+    "shell_syntax": "passed",
+    "source_sync": "9 modules match manifest"
+  },
+  "startup_logging": "append scheduler and worker stdout/stderr to ETL_LOG_DIR/scheduler.log; new mode0600; fallback to service output on config/directory/file-open failure",
+  "delhi_schedule_verified_at": "2026-11-05T17:45:40+05:30",
+  "next_jobs_delhi": [
+    "2026-11-05T19:02:00+05:30 BLS",
+    "2026-11-05T19:32:00+05:30 FRED",
+    "2026-11-05T21:30:00+05:30 all sources"
+  ],
+  "linux_deployment_verified": false
+}

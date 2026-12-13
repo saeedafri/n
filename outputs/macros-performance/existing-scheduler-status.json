@@ -1,0 +1,109 @@
+{
+  "note": "Read-only observation of existing upstream launchd jobs; no MIP jobs installed or schedules changed. Environment values deliberately omitted. Registered status alone does not prove future success or network availability.",
+  "jobs": [
+    {
+      "label": "com.coresight.census-etl",
+      "plist_present": true,
+      "registered_in_current_gui_domain": true,
+      "status": {
+        "state": "not running",
+        "runs": "0",
+        "last exit code": "(never exited)",
+        "pid": null
+      },
+      "schedule_entry_count": 141,
+      "program_arguments": [
+        "/Users/mohdsaeedafri/All-Code-Base/US-census-ETL/.venv/bin/python",
+        "-m",
+        "census_etl",
+        "--env-file",
+        "/Users/mohdsaeedafri/Code-Base/Modular-Code/.env",
+        "run",
+        "--install",
+        "launchd"
+      ],
+      "environment_variable_names": [
+        "BLS_CONTACT_EMAIL",
+        "MACRO_DB_PROFILE"
+      ]
+    },
+    {
+      "label": "com.coresight.bls-etl",
+      "plist_present": true,
+      "registered_in_current_gui_domain": true,
+      "status": {
+        "state": "not running",
+        "runs": "0",
+        "last exit code": "(never exited)",
+        "pid": null
+      },
+      "schedule_entry_count": 17,
+      "program_arguments": [
+        "/Users/mohdsaeedafri/All-Code-Base/US-census-ETL/.venv/bin/python",
+        "-m",
+        "bls_etl",
+        "--env-file",
+        "/Users/mohdsaeedafri/Code-Base/Modular-Code/.env",
+        "run",
+        "--install",
+        "launchd"
+      ],
+      "environment_variable_names": [
+        "BLS_CONTACT_EMAIL",
+        "MACRO_DB_PROFILE"
+      ]
+    },
+    {
+      "label": "com.coresight.bea-etl",
+      "plist_present": true,
+      "registered_in_current_gui_domain": true,
+      "status": {
+        "state": "not running",
+        "runs": "0",
+        "last exit code": "(never exited)",
+        "pid": null
+      },
+      "schedule_entry_count": 14,
+      "program_arguments": [
+        "/Users/mohdsaeedafri/All-Code-Base/US-census-ETL/.venv/bin/python",
+        "-m",
+        "bea_etl",
+        "--env-file",
+        "/Users/mohdsaeedafri/Code-Base/Modular-Code/.env",
+        "run",
+        "--install",
+        "launchd"
+      ],
+      "environment_variable_names": [
+        "BLS_CONTACT_EMAIL",
+        "MACRO_DB_PROFILE"
+      ]
+    },
+    {
+      "label": "com.coresight.fred-etl",
+      "plist_present": true,
+      "registered_in_current_gui_domain": true,
+      "status": {
+        "state": "not running",
+        "runs": "0",
+        "last exit code": "(never exited)",
+        "pid": null
+      },
+      "schedule_entry_count": 58,
+      "program_arguments": [
+        "/Users/mohdsaeedafri/All-Code-Base/US-census-ETL/.venv/bin/python",
+        "-m",
+        "fred_etl",
+        "--env-file",
+        "/Users/mohdsaeedafri/Code-Base/Modular-Code/.env",
+        "run",
+        "--install",
+        "launchd"
+      ],
+      "environment_variable_names": [
+        "BLS_CONTACT_EMAIL",
+        "MACRO_DB_PROFILE"
+      ]
+    }
+  ]
+}

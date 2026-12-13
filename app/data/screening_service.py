@@ -253,8 +253,32 @@ def get_all_countries() -> List[str]:
 # BASE UNIVERSE
 # =============================================================================
 
-def get_base_company_universe() -> pd.DataFrame:
-    """Return DataFrame of ALL companies as the base screening universe."""
+def _scope_universe(df: pd.DataFrame) -> pd.DataFrame:
+    """Trim a universe DataFrame to the companies this user may see.
+
+    Both universes below are cached across sessions — materialized_or_build
+    writes to disk, and get_all_companies_universe carries @st.cache_data — so a
+    restricted user's view must never be built INSIDE them. One such user
+    priming the cache would hand every Coresight user the trimmed universe until
+    it expired. The caches stay global; this trims what comes out of them.
+    """
+    try:
+        from core.company_scope import allowed_tickers
+        allowed = allowed_tickers()
+        if allowed is None or df is None or df.empty:
+            return df
+        return df[df["ticker"].astype(str).isin(allowed)].reset_index(drop=True)
+    except Exception as exc:
+        log_error(f"[SCREENING] universe scoping failed: {exc}")
+        return df
+
+
+def _base_company_universe_unscoped() -> pd.DataFrame:
+    """Every company in the base screening universe, for ALL users.
+
+    Backed by a disk-materialized cache shared across sessions, so it must
+    never be filtered per user. Callers want get_base_company_universe().
+    """
 
     def _build_universe() -> pd.DataFrame:
         # materialized_or_build only calls this when the DB freshness signal has
@@ -311,7 +335,12 @@ def get_base_company_universe() -> pd.DataFrame:
     }]
     # _v2: blank name_coresight falls back to coreiq_companies.name (2026-10-16).
     return materialized_or_build("screening_universe_v2", _build_universe, _sources,
-                                 clear=lambda: get_all_companies_universe.clear())
+                                 clear=lambda: _all_companies_universe_unscoped.clear())
+
+
+def get_base_company_universe() -> pd.DataFrame:
+    """Base screening universe, trimmed to what the current user may see."""
+    return _scope_universe(_base_company_universe_unscoped())
 
 
 # Which of Alpha Vantage's two names to trust, decided by listing_status.
@@ -359,7 +388,7 @@ _NON_SEC_INDUSTRY_SUBQUERY = """
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_all_companies_universe() -> pd.DataFrame:
+def _all_companies_universe_unscoped() -> pd.DataFrame:
     """Base universe widened to EVERY ticker that has key-development events.
 
     coreiq_companies is the 450-row Coresight coverage list, which is why key-dev
@@ -391,7 +420,7 @@ def get_all_companies_universe() -> pd.DataFrame:
     'Technology'), which would otherwise multiply this universe's rows.
     """
     def _build() -> pd.DataFrame:
-        base = get_base_company_universe()
+        base = _base_company_universe_unscoped()
         known = set(base["ticker"].dropna().astype(str))
 
         query = f"""
@@ -468,10 +497,15 @@ def get_all_companies_universe() -> pd.DataFrame:
     ]
     try:
         # _v2: built on screening_universe_v2 (company names never blank) (2026-10-16).
-        return materialized_or_build("screening_all_companies_universe_v2", _build, _sources, clear=lambda: get_all_companies_universe.clear())
+        return materialized_or_build("screening_all_companies_universe_v2", _build, _sources, clear=lambda: _all_companies_universe_unscoped.clear())
     except Exception as exc:
-        log_error(f"[SCREENING] get_all_companies_universe failed: {exc}")
-        return get_base_company_universe()
+        log_error(f"[SCREENING] all-companies universe failed: {exc}")
+        return _base_company_universe_unscoped()
+
+
+def get_all_companies_universe() -> pd.DataFrame:
+    """Widened screening universe, trimmed to what the current user may see."""
+    return _scope_universe(_all_companies_universe_unscoped())
 
 
 # =============================================================================

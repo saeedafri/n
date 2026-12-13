@@ -9,7 +9,7 @@ import streamlit as st
 
 from bip import ui
 
-site = escape(os.environ.get("BIP_API_SITE", "https://<this-site>"))
+site = escape(os.environ.get("BIP_API_SITE") or os.environ.get("BIP_REMOTE") or "https://<this-site>")   # remote mode: the API is BIP's on CIP STG
 keys = escape(ui.href("/keys"))
 
 ui.page_title("API guide")
