@@ -92,74 +92,32 @@ export default function (component) {
     root.className = "as-door";
     root.innerHTML = `<header class="as-door__head"><div><h1>BIP</h1><p></p></div>
         <button class="dk-btn dk-btn--ghost" type="button" data-act="tour">${icon(ICONS.info)}Show me around</button></header>
-      <form class="dk-lookup" role="search"><label for="lookup">Look up a company or sector</label>
-        <div style="position: relative"><div class="dk-lookup__bar">${icon(ICONS.search)}
-          <input id="lookup" name="q" type="search" placeholder="Target, TGT, mass merchants…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="lookup-list">
-          <button class="dk-send" type="submit" aria-label="Look up">${icon(ICONS.arrow)}</button></div>
-          <div class="dk-pick__pop" id="lookup-list" role="listbox" aria-label="Companies and sectors" hidden><div class="dk-pick__scroll"></div></div></div>
-        <p class="dk-lookup__recent" hidden></p></form>
+      ${bip.lookupForm("Look up a company or sector", "Target, TGT, mass merchants…")}
       <section aria-labelledby="saved-h" class="bip-saved"></section>
       <div class="as-door__split"><section aria-labelledby="week-h" class="bip-week"></section><section aria-labelledby="lvl-h" class="bip-levels"></section></div>${TOUR}`;
     parentElement.appendChild(root);
   }
   root.data = data;
-  let all = false, found = [], at = 0;
-  const input = root.querySelector("#lookup"), list = root.querySelector("#lookup-list");
+  let all = false;
+  const recentChips = bip.wireLookup(root.querySelector(".dk-lookup"), () => ({ kinds: ["company", "sector", "macro"], sectors: root.data.sectors }));
   const draw = root.draw = () => {
     if (!root.isConnected) { removeEventListener("bip-store", draw); removeEventListener("bip-companies", draw); return; }   // Home was left
     const d = root.data;
     root.querySelector(".as-door__head p").textContent =
       `Business Intelligence Platform · financials, estimates and the US retail economy${d.companies ? ` · ${d.companies.toLocaleString("en-US")} companies` : ""}`;
-    const recent = bip.recent().slice(0, 5), chips = root.querySelector(".dk-lookup__recent");
-    chips.hidden = !recent.length;
-    chips.innerHTML = recent.length ? `<span>Recent</span>${recent.map(r => a(r.url, esc(r.label))).join("")}` : "";
+    recentChips();
     root.querySelector(".bip-saved").innerHTML = savedSection(d, all);
     root.querySelector(".bip-week").innerHTML = releases(d);
     root.querySelector(".bip-levels").innerHTML = levels();
   };
-  const showList = open => {
-    const listed = open && found.length > 0;
-    list.hidden = !listed;
-    input.setAttribute("aria-expanded", listed);
-    if (listed) input.setAttribute("aria-activedescendant", `lookup-${at}`); else input.removeAttribute("aria-activedescendant");
-    list.firstElementChild.innerHTML = found.map((c, i) => `<div id="lookup-${i}" role="option" aria-selected="${i === at}" class="dk-pick__item"${i === at ? ' aria-current="true"' : ""} data-i="${i}" style="cursor: pointer">
-      <span class="dk-pick__tx"><span class="dk-pick__name">${esc(c.name)}</span><span class="dk-pick__meta">${esc(c.meta)}</span></span></div>`).join("");
-  };
-  const search = () => {
-    const query = input.value.trim().toLowerCase();
-    found = !query ? [] : [
-      ...bip.findCompanies(bip.companies ?? [], query).slice(0, 8).map(c => ({ name: c.n, meta: c.t, href: `/company/financials?t=${encodeURIComponent(c.t)}` })),
-      ...root.data.sectors.filter(s => s.name.toLowerCase().includes(query)).slice(0, 4)
-        .map(s => ({ name: s.name, meta: `Sector · ${bip.companyCount(s.companies)}`, href: `/sector?s=${encodeURIComponent(s.name)}` }))];
-  };
-  const go = href => { showList(false); bip.go(link(href)); };
-  const onInput = e => { if (e.target === input) { search(); at = 0; showList(true); } };
-  const onKey = e => {
-    if (e.target !== input) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + found.length) % Math.max(1, found.length); showList(true); }
-    if (e.key === "Escape") showList(false);
-  };
   const onClick = e => {
-    const act = e.target.closest("[data-act]")?.dataset.act, option = e.target.closest("[data-i]");
-    if (option) return go(found[+option.dataset.i].href);
+    const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "all") { all = !all; draw(); }
     else if (act === "tour") root.querySelector(".bip-tour").showModal();
     else if (act === "close" || e.target.matches("dialog.bip-tour")) root.querySelector(".bip-tour").close();
   };
-  const onSubmit = e => { e.preventDefault(); if (found[at]) go(found[at].href); };
-  const onOver = e => { const option = e.target.closest("[data-i]"); if (option && +option.dataset.i !== at) { at = +option.dataset.i; showList(true); } };
-  const onDown = e => { if (e.target.closest("#lookup-list")) e.preventDefault(); };   // a click on the list keeps the input's focus
-  const onFocus = e => { if (e.target === input) showList(true); };
-  const onBlur = e => { if (e.target === input) showList(false); };
   draw();
-  root.addEventListener("input", onInput);
-  root.addEventListener("keydown", onKey);
   root.addEventListener("click", onClick);
-  root.addEventListener("submit", onSubmit);
-  root.addEventListener("pointerover", onOver);
-  root.addEventListener("mousedown", onDown);
-  root.addEventListener("focusin", onFocus);
-  root.addEventListener("focusout", onBlur);
   addEventListener("bip-store", draw);
   addEventListener("bip-companies", draw);
 }

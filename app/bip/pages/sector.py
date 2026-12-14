@@ -16,7 +16,6 @@ import streamlit as st
 from bip import data, ui
 from bip.macro_format import fixed, grouped
 
-DEFAULT_SECTOR = "Mass merchants"
 CHART_MAX = 8
 MINUS = "−"
 SORT_UP = "M12 19V5M6 11l6-6 6 6"
@@ -380,33 +379,33 @@ def overview(shown: dict) -> None:
 
 # ── the page ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 sector = ui.query("s")
-if not sector:   # no ?s=: open the default sector, so the shell draws its header and sidebar card
-    st.query_params["s"] = DEFAULT_SECTOR
-    st.rerun()
-
-period = "quarterly" if ui.query("period") == "quarterly" else "annual"
-chosen = [t for t in ui.query("companies").split(",") if t]
-group = next((s for s in data.sectors() if s["name"] == sector), None)
-unknown = bool(data.sectors()) and not group
-file = data.load(f"v1/sector/{group['slug']}.{period}") if group else None
-if group:   # the other period is read now, so switching draws at once
-    data.load(f"v1/sector/{group['slug']}.{'quarterly' if period == 'annual' else 'annual'}")
-shown = file if file and file.get("sector") == sector else None   # never another sector's numbers under this name
-
-members = shown["members"] if shown else []
-ui.header_filter(companies_pill(members, chosen))
-
-basis = "latest quarter" if period == "quarterly" else "latest fiscal year"
-as_of = shown["as_of"].get("market_value") if shown else None
-ui.page_title("Sector overview", "" if unknown else f"{basis[0].upper()}{basis[1:]} for each company · market value at the {close_date(as_of)} close",
-              entity_name=sector,
-              actions="" if unknown else ui.segmented_markup("Period", {"annual": "Annual", "quarterly": "Quarterly"}, "period", "annual"))
-
-if not shown and data.preparing():
-    st.html(data.PREPARING_NOTE)
-elif unknown or not shown:
-    reason = (f"There is no sector named “{sector}”. Choose one from Viewing in the sidebar." if unknown or file is None
-              else "The sector file names another sector.")
-    st.html(f'<div class="dk-empty"><b>This sector could not be loaded</b>{escape(reason)}</div>')
+if not sector:   # no ?s=: nothing opens by default, the reader looks a sector up
+    ui.page_title("Sector", "Choose a sector to see its companies")
+    ui.lookup("sector")
 else:
-    overview(shown)
+    period = "quarterly" if ui.query("period") == "quarterly" else "annual"
+    chosen = [t for t in ui.query("companies").split(",") if t]
+    group = next((s for s in data.sectors() if s["name"] == sector), None)
+    unknown = bool(data.sectors()) and not group
+    file = data.load(f"v1/sector/{group['slug']}.{period}") if group else None
+    if group:   # the other period is read now, so switching draws at once
+        data.load(f"v1/sector/{group['slug']}.{'quarterly' if period == 'annual' else 'annual'}")
+    shown = file if file and file.get("sector") == sector else None   # never another sector's numbers under this name
+
+    members = shown["members"] if shown else []
+    ui.header_filter(companies_pill(members, chosen))
+
+    basis = "latest quarter" if period == "quarterly" else "latest fiscal year"
+    as_of = shown["as_of"].get("market_value") if shown else None
+    ui.page_title("Sector overview", "" if unknown else f"{basis[0].upper()}{basis[1:]} for each company · market value at the {close_date(as_of)} close",
+                  entity_name=sector,
+                  actions="" if unknown else ui.segmented_markup("Period", {"annual": "Annual", "quarterly": "Quarterly"}, "period", "annual"))
+
+    if not shown and data.preparing():
+        st.html(data.PREPARING_NOTE)
+    elif unknown or not shown:
+        reason = (f"There is no sector named “{sector}”. Choose one from Viewing in the sidebar." if unknown or file is None
+                  else "The sector file names another sector.")
+        st.html(f'<div class="dk-empty"><b>This sector could not be loaded</b>{escape(reason)}</div>')
+    else:
+        overview(shown)

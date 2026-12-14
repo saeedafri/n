@@ -1,11 +1,12 @@
-"""/company/financials (Financials.tsx): page title with "On this page", the key stats figures, one foldable card per
+"""/company/financials (Financials.tsx): page title with links to the company's other pages (Key stats … Ratios are in
+the sidebar under Financials), the key stats figures, one foldable card per
 statement (Income statement, Balance sheet, Cash flow, Ratios) with the view's own Excel download, then Sources and notes.
 Every cell is the view's; free cash flow is the one derived row."""
 import streamlit as st
 
 from bip import company, ui
 
-JUMP = [("Key stats", "f-key"), ("Income statement", "f-is"), ("Balance sheet", "f-bs"), ("Cash flow", "f-cf"), ("Ratios", "f-ra")]
+OTHER_PAGES = [(label, page) for label, page, part in ui.COMPANY_PAGES if not part and page not in ("profile", "financials")]
 INCOME_PICKS = [("Total revenue", "Total Revenue", None), ("Cost of sales", "Cost Of Goods Sold", None), ("Gross margin", "Gross Profit", None),
                 ("SG&A expenses", "Selling General & Admin Exp.", None), ("Operating income", "Operating Income", None),
                 ("Net earnings", "Net Income", None), ("EPS, diluted", "Diluted EPS Excl. Extra Items", "key_stats")]
@@ -50,12 +51,14 @@ c = company.frame()
 if c:
     f = company.figures(company.view(c["ticker"], "company_profile"))
     income, key_stats = company.shown_view(c, "income_statement"), company.shown_view(c, "key_stats")
-    ui.page_title("Financials", company.year_end_note(c["ticker"]) or "", c["name"], jump=JUMP)
+    filters = {k: ui.query(k) for k in ui.FILTER_KEYS}
+    ui.page_title("Financials", company.year_end_note(c["ticker"]) or "", c["name"], jump_label=f"{c['name']} pages",
+                  jump=[(label, ui.href(f"/company/{page}", t=c["ticker"], **filters)) for label, page in OTHER_PAGES])
     if c["loaded"]:
         with ui.grid():
             ui.metric_strip("Key stats", [
-                {"label": "Market cap", "value": f["market_cap"], "note": f["close_note"]},
-                {"label": "Revenue, TTM", "value": f["revenue_ttm"], "note": f["latest_quarter"] and f"Through {f['latest_quarter']}"},
+                {"label": "Market cap", "value": company.in_currency(f["market_cap"], c["currency"]), "note": f["close_note"]},
+                {"label": "Revenue, TTM", "value": company.in_currency(f["revenue_ttm"], c["currency"]), "note": f["latest_quarter"] and f"Through {f['latest_quarter']}"},
                 {"label": "Operating margin, TTM", "value": None, "note": "Not in the data"},
                 {"label": "EPS, diluted, TTM", "value": f["eps_ttm"], "note": f["pe"] and f"P/E {f['pe']}"},
                 {"label": "52-week range", "value": f["range52"], "note": f["dividend_yield"] and f"dividend yield {f['dividend_yield']}"},

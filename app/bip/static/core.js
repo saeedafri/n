@@ -74,6 +74,53 @@ window.bip ??= (() => {
     go: url => { if (self.nav) self.nav(url); else location.href = url; },
   };
 
+  /** "Look up a company or sector" (Home's search; also the Company and Sector pages with nothing chosen). */
+  self.lookupForm = (label, placeholder) => `<form class="dk-lookup" role="search"><label for="lookup">${esc(label)}</label>
+      <div style="position: relative"><div class="dk-lookup__bar">${icon(ICONS.search)}
+        <input id="lookup" name="q" type="search" placeholder="${esc(placeholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="lookup-list">
+        <button class="dk-send" type="submit" aria-label="Look up">${icon(ICONS.arrow)}</button></div>
+        <div class="dk-pick__pop" id="lookup-list" role="listbox" aria-label="${esc(label)}" hidden><div class="dk-pick__scroll"></div></div></div>
+      <p class="dk-lookup__recent" hidden></p></form>`;
+  /** Wires a lookupForm: matches listed as you type (arrows, Enter or a click open one), Recent visits as chips.
+   *  `options()`: { kinds: ["company", "sector", "macro"], sectors, companyPage }. Returns the chips' redraw. */
+  self.wireLookup = (form, options) => {
+    const input = form.querySelector("input"), list = form.querySelector("#lookup-list"), chips = form.querySelector(".dk-lookup__recent");
+    let found = [], at = 0;
+    const show = open => {
+      const listed = open && found.length > 0;
+      list.hidden = !listed;
+      input.setAttribute("aria-expanded", listed);
+      if (listed) input.setAttribute("aria-activedescendant", `lookup-${at}`); else input.removeAttribute("aria-activedescendant");
+      list.firstElementChild.innerHTML = found.map((c, i) => `<div id="lookup-${i}" role="option" aria-selected="${i === at}" class="dk-pick__item"${i === at ? ' aria-current="true"' : ""} data-i="${i}" style="cursor: pointer">
+        <span class="dk-pick__tx"><span class="dk-pick__name">${esc(c.name)}</span><span class="dk-pick__meta">${esc(c.meta)}</span></span></div>`).join("");
+    };
+    const search = () => {
+      const { kinds, sectors = [], companyPage = "financials" } = options(), query = input.value.trim().toLowerCase();
+      const companies = kinds.includes("company") ? self.findCompanies(self.companies ?? [], query).slice(0, 8)
+        .map(c => ({ name: c.n, meta: c.t, href: `/company/${companyPage}?t=${encodeURIComponent(c.t)}` })) : [];
+      const groups = kinds.includes("sector") ? sectors.filter(s => s.name.toLowerCase().includes(query)).slice(0, companies.length ? 4 : 8)
+        .map(s => ({ name: s.name, meta: `Sector · ${self.companyCount(s.companies)}`, href: `/sector?s=${encodeURIComponent(s.name)}` })) : [];
+      found = query ? [...companies, ...groups] : [];
+    };
+    const go = href => { show(false); self.go(self.link(href)); };
+    form.addEventListener("input", () => { search(); at = 0; show(true); });
+    form.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + found.length) % Math.max(1, found.length); show(true); }
+      if (e.key === "Escape") show(false);
+    });
+    form.addEventListener("click", e => { const option = e.target.closest("[data-i]"); if (option) go(found[+option.dataset.i].href); });
+    form.addEventListener("submit", e => { e.preventDefault(); search(); if (found[at]) go(found[at].href); });
+    form.addEventListener("pointerover", e => { const option = e.target.closest("[data-i]"); if (option && +option.dataset.i !== at) { at = +option.dataset.i; show(true); } });
+    form.addEventListener("mousedown", e => { if (e.target.closest("#lookup-list")) e.preventDefault(); });   // a click on the list keeps the input's focus
+    input.addEventListener("focus", () => show(true));
+    input.addEventListener("blur", () => show(false));
+    return () => {
+      const recent = self.recent().filter(r => options().kinds.includes(r.kind)).slice(0, 5);
+      chips.hidden = !recent.length;
+      chips.innerHTML = recent.length ? `<span>Recent</span>${recent.map(r => `<a href="${esc(self.link(r.url))}">${esc(r.label)}</a>`).join("")}` : "";
+    };
+  };
+
   // st.html's sanitizer drops <svg>: ui.icon() writes <i data-svg="path" class="dk-i">, drawn here as the design's svg
   // (data-view: another viewBox; data-fit: preserveAspectRatio, e.g. "none" for a sparkline)
   // (a MutationObserver callback runs before the next paint, so the icon appears with its markup)

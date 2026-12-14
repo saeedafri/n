@@ -15,6 +15,7 @@ from utils.persist import persistent, bind_ram_clear
 import os
 import json
 import html
+import html.parser
 import mimetypes
 import logging
 import re
@@ -3304,9 +3305,10 @@ _PRESENTATION_DOC_TYPES = ("Investor Presentations", "Call Transcripts", "Shareh
 
 
 # Search inside an exhibit (press release, presentation, transcript, letter): these have no extracted metrics, so the
-# filing's Search Metrics panel does not apply; this marks the word in the document itself.
+# left panel lists the word's hits (exhibit_hits) and this marks them in the document, opening at the chosen one.
+# Formatted with (word, hit number to show).
 DOC_HIGHLIGHT_SCRIPT = """<script>(function () {
-  var word = %s, lower = word.toLowerCase(), hits = [], nodes = [], node;
+  var word = %s, start = %d, lower = word.toLowerCase(), hits = [], nodes = [], node;
   var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while ((node = walk.nextNode())) if (!/^(SCRIPT|STYLE|NOSCRIPT)$/.test(node.parentNode.nodeName)) nodes.push(node);
   nodes.forEach(function (n) {
@@ -3343,22 +3345,100 @@ DOC_HIGHLIGHT_SCRIPT = """<script>(function () {
       b.style.cssText = "border:0;background:#eee;border-radius:4px;width:24px;height:22px;cursor:pointer";
       b.onclick = function () { show(current + (i ? 1 : -1)); }; bar.appendChild(b);
     });
-    show(0);
+    show(Math.min(start, hits.length - 1));
   } else bar.firstChild.textContent = "No matches";
   document.body.appendChild(bar);
 })();</script>"""
 
 
-def pdf_pages_with(data: bytes, keyword: str) -> List[int]:
-    """The 1-based pages of a PDF whose text contains keyword (any case)."""
+def pdf_page_texts(data: bytes) -> List[Tuple[int, str]]:
+    """(1-based page, text) for each page of a PDF."""
     import fitz
     with fitz.open(stream=data, filetype="pdf") as doc:
-        return [i for i, page in enumerate(doc, start=1) if keyword.lower() in page.get_text("text").lower()]
+        return [(i, page.get_text("text")) for i, page in enumerate(doc, start=1)]
+
+
+class TextNodes(html.parser.HTMLParser):
+    """An HTML document's text nodes in document order, as the browser's TreeWalker meets them (no script or style)."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.texts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        self.skip += tag in ("script", "style", "noscript", "title", "head")
+
+    def handle_endtag(self, tag):
+        self.skip -= self.skip > 0 and tag in ("script", "style", "noscript", "title", "head")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.texts.append(data)
+
+
+def exhibit_hits(texts: List[Tuple[Optional[int], str]], keyword: str) -> List[Dict[str, Any]]:
+    """Every case-blind match of keyword inside one text piece, in order: [{"page", "snippet"}]. `texts`: (page or
+    None, text) per HTML text node or PDF page; a match is counted inside one piece only, as DOC_HIGHLIGHT_SCRIPT
+    counts it in one text node, so hit n here is mark n there."""
+    lower, hits = keyword.lower(), []
+    joined = " ".join(t for _, t in texts)
+    offset = 0
+    for page, text in texts:
+        low, at = text.lower(), text.lower().find(lower)
+        while at >= 0:
+            a = offset + at
+            snippet = " ".join(joined[max(0, a - 60):a + len(keyword) + 90].split())
+            hits.append({"page": page, "snippet": snippet})
+            at = low.find(lower, at + len(keyword))
+        offset += len(text) + 1
+    return hits
+
+
+def _render_exhibit_hits(keyword: str, hits: List[Dict[str, Any]], state_key: str) -> None:
+    """The left panel's hits, drawn as the filing's keyword hits ("Hit #1 KEYWORD", snippet, View in Document)."""
+    import re as _re
+    icon = ('<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D62E2F" stroke-width="2"><circle cx="11" cy="11" r="8"/>'
+            '<line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>')
+    eye = ('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
+           '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>')
+    badge = ('<span style="background:#F3E8FF;color:#6B21A8;font-size:10px;font-weight:600;padding:2px 6px;border-radius:3px;'
+             'margin-left:6px;vertical-align:middle;">KEYWORD</span>')
+    chosen = st.session_state.get(state_key, 0)
+    with st.container(height=700, border=True):
+        st.markdown(f'<div class="search-header">{icon}<span class="search-title">Search Document</span></div>', unsafe_allow_html=True)
+        if not keyword:
+            st.markdown('<div style="text-align:center;color:#888;padding:40px 0;font-size:14px;">Search for a word to see where it appears</div>',
+                        unsafe_allow_html=True)
+            return
+        if not hits:
+            st.markdown(f'<div style="text-align:center;color:#888;padding:40px 0;font-size:14px;">No matches for &quot;{html.escape(keyword)}&quot;'
+                        ' in this document</div>', unsafe_allow_html=True)
+            return
+        shown = hits[:EXHIBIT_HITS_SHOWN]
+        more = f" · first {len(shown)} listed" if len(hits) > len(shown) else ""
+        st.markdown(f'<div class="metrics-count">Showing {len(hits)} matches{more}</div>', unsafe_allow_html=True)
+        for i, hit in enumerate(shown):
+            viewing = i == chosen
+            marked = _re.sub("(" + _re.escape(html.escape(keyword)) + ")", r'<mark style="background:#FFF3CD;padding:0 2px;border-radius:2px;">\1</mark>',
+                             html.escape(hit["snippet"]), flags=_re.IGNORECASE)
+            st.markdown(
+                f'<div class="metric-card{" active" if viewing else ""}"><div class="metric-info"><div class="metric-name">Hit #{i + 1}{badge}</div>'
+                f'<div class="metric-value" style="font-size:12px;color:#555;white-space:normal;line-height:1.5;">...{marked}...</div>'
+                f'<div class="metric-meta"><span>Text match</span><span class="metric-meta-dot"></span>'
+                f'<span>{f"Page {hit['page']}" if hit["page"] else "In document"}</span></div></div>'
+                f'<div class="metric-action-btn {"viewing" if viewing else "view"}">{eye}<span>{"Viewing" if viewing else "View"}</span></div></div>',
+                unsafe_allow_html=True)
+            if st.button("👁 View in Document", key=f"{state_key}_{i}", width="stretch"):
+                st.session_state[state_key] = i
+                st.rerun()
+
+
+EXHIBIT_HITS_SHOWN = 100
 
 
 def _render_presentation_document(company: str, doc_type: str, year: str,
                                   item: Optional[Dict[str, Any]]) -> None:
-    """Main viewer for an 8-K / 6-K EX-99 exhibit (presentation, transcript, letter, press release, other)."""
+    """Main viewer for an 8-K / 6-K EX-99 exhibit (presentation, transcript, letter, press release, other): laid out as a
+    filing, the search and its hits on the left, the document on the right."""
     import streamlit.components.v1 as components
     from utils.sec_presentations import exhibit_html_with_pictures, pdf_bytes, sas_url
 
@@ -3378,31 +3458,7 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
         unsafe_allow_html=True,
     )
 
-    keyword = ""
-    if item["ext"] in (".pdf", ".htm", ".html"):
-        keyword = st.text_input("Search this document", placeholder="Search this document, e.g. revenue",
-                                key=f"cf_doc_search_{item['blob']}", label_visibility="collapsed").strip()
-
-    if item["ext"] == ".pdf":
-        # PDF.js viewer, as for filing PDFs: Chrome will not run its PDF plugin inside Streamlit's
-        # sandboxed component iframe, so an iframe of the blob URL stayed blank.
-        pdf_url = sas_url(item["blob"], content_type="application/pdf")
-        if pdf_url:
-            head_r.link_button("Open PDF in new tab", pdf_url, use_container_width=True)
-        with st.spinner("Loading document..."):
-            data = pdf_bytes(item["blob"])
-        if not data:
-            st.error("This document could not be loaded from storage.")
-            return
-        pages = pdf_pages_with(data, keyword) if keyword else []
-        if keyword:
-            st.caption(f"“{keyword}” is on page{'s' if len(pages) > 1 else ''} {', '.join(map(str, pages[:30]))}"
-                       + (" and more" if len(pages) > 30 else "") if pages else f"No matches for “{keyword}”.")
-        _render_pdf_viewer(item["blob"], highlight_page=pages[0] if pages else 0,
-                           highlight_keyword=keyword if pages else "", pdf_bytes=data)
-        return
-
-    if item["ext"] not in (".htm", ".html"):
+    if item["ext"] not in (".pdf", ".htm", ".html"):
         # e.g. .txt or .xlsx "other" exhibits: no viewer here, open the file itself. Storage sends
         # these as application/octet-stream, so name the real type or the browser downloads a .txt
         # press release instead of showing it.
@@ -3414,31 +3470,67 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
             st.error("This document could not be loaded from storage.")
         return
 
-    with st.spinner("Loading document..."):
+    left_col, right_col = st.columns([0.3, 0.7])
+    with left_col:
+        keyword = st.text_input("Search", placeholder="eg., Revenue", key=f"cf_doc_search_{item['blob']}",
+                                label_visibility="collapsed").strip()
+    state_key = f"cf_doc_hit_{item['blob']}"
+    if st.session_state.get(f"{state_key}_word") != keyword:      # a new word opens at its first hit
+        st.session_state[f"{state_key}_word"] = keyword
+        st.session_state[state_key] = 0
+    chosen = st.session_state[state_key]
+
+    if item["ext"] == ".pdf":
+        # PDF.js viewer, as for filing PDFs: Chrome will not run its PDF plugin inside Streamlit's
+        # sandboxed component iframe, so an iframe of the blob URL stayed blank.
+        pdf_url = sas_url(item["blob"], content_type="application/pdf")
+        if pdf_url:
+            head_r.link_button("Open PDF in new tab", pdf_url, use_container_width=True)
+        with right_col, st.spinner("Loading document..."):
+            data = pdf_bytes(item["blob"])
+        if not data:
+            right_col.error("This document could not be loaded from storage.")
+            return
+        hits = exhibit_hits(pdf_page_texts(data), keyword) if keyword else []
+        with left_col:
+            _render_exhibit_hits(keyword, hits, state_key)
+        with right_col:
+            page = hits[min(chosen, len(hits) - 1)]["page"] if hits else 0
+            _render_pdf_viewer(item["blob"], highlight_page=page, highlight_keyword=keyword if hits else "", pdf_bytes=data)
+        return
+
+    with right_col, st.spinner("Loading document..."):
         doc = exhibit_html_with_pictures(item["blob"])
     if not doc:
-        st.error("This document could not be loaded from storage.")
+        right_col.error("This document could not be loaded from storage.")
         return
+    hits = []
     if keyword:
-        doc += DOC_HIGHLIGHT_SCRIPT % json.dumps(keyword).replace("</", "<\\/")
-    # Same transport as the filing viewer: register on /media every run, then a small loader
-    # fetches it and writes it into the frame (/media serves HTML as octet-stream).
-    url = serve_bytes(doc.encode("utf-8"), "text/html; charset=utf-8", item["document"],
-                      page="company_filings", for_download=False)
-    if url:
-        components.html(
-            '<!doctype html><html><body style="margin:0"><script>'
-            f'fetch({json.dumps(absolute_app_url(url))}).then(function(r){{return r.text();}})'
-            '.then(function(t){document.open();document.write(t);document.close();})'
-            '.catch(function(e){document.body.textContent="Could not load the document: "+e;});'
-            '</script></body></html>',
-            height=900, scrolling=True,
-        )
-    elif embed_is_safe(len(doc.encode("utf-8"))):
-        components.html(doc, height=900, scrolling=True)
-    else:
-        report_oversized_embed(len(doc.encode("utf-8")), "presentation", page="company_filings")
-        st.error("This document is too large to show here.")
+        nodes = TextNodes()
+        nodes.feed(doc)
+        hits = exhibit_hits([(None, t) for t in nodes.texts], keyword)
+        doc += DOC_HIGHLIGHT_SCRIPT % (json.dumps(keyword).replace("</", "<\\/"), chosen)
+    with left_col:
+        _render_exhibit_hits(keyword, hits, state_key)
+    with right_col:
+        # Same transport as the filing viewer: register on /media every run, then a small loader
+        # fetches it and writes it into the frame (/media serves HTML as octet-stream).
+        url = serve_bytes(doc.encode("utf-8"), "text/html; charset=utf-8", item["document"],
+                          page="company_filings", for_download=False)
+        if url:
+            components.html(
+                '<!doctype html><html><body style="margin:0"><script>'
+                f'fetch({json.dumps(absolute_app_url(url))}).then(function(r){{return r.text();}})'
+                '.then(function(t){document.open();document.write(t);document.close();})'
+                '.catch(function(e){document.body.textContent="Could not load the document: "+e;});'
+                '</script></body></html>',
+                height=800, scrolling=True,
+            )
+        elif embed_is_safe(len(doc.encode("utf-8"))):
+            components.html(doc, height=800, scrolling=True)
+        else:
+            report_oversized_embed(len(doc.encode("utf-8")), "presentation", page="company_filings")
+            st.error("This document is too large to show here.")
 
 
 # =============================================================================

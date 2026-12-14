@@ -26,6 +26,7 @@ PERIOD_TABS = {"key_stats", "income_statement", "balance_sheet", "cash_flow", "r
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 MON = {m[:3]: i + 1 for i, m in enumerate(MONTHS)}
 UNITS = {"Millions (mm)": (1.0, "Millions"), "Billions (bn)": (0.001, "Billions"), "Thousands (k)": (1000.0, "Thousands")}
+MONEY_TABS = {"income_statement", "balance_sheet", "cash_flow", "key_stats", "segment_data"}   # the tabs the Currency filter converts
 EXCEL_TITLES = {"income_statement": "Income Statement", "balance_sheet": "Balance Sheet", "cash_flow": "Cash Flow"}
 
 
@@ -227,6 +228,16 @@ def profile_facts(view) -> dict:
     return {"facts": facts, "quote": quote, "description": description, "executives": executives}
 
 
+def in_currency(text, to: str):
+    """A dollar total from the market quote ("$117.62B") in the Currency filter's currency at today's spot rate
+    ("EUR 109.05B"); per-share figures are left in dollars, as the statements leave them."""
+    m = re.match(r"^\$([\d,.]+)([TBM]?)$", text or "")
+    rate = ((data.load("v1/fx/USD") or {}).get("spot") or {}).get(to)
+    if to == "USD" or not m or not rate:
+        return text
+    return f"{to} {fmt(float(m[1].replace(',', '')) * rate)}{m[2]}"
+
+
 def figures(profile) -> dict:
     """Market cap, revenue TTM, EPS, P/E, 52-week range ... written the design's way ("$78.60B", "Dec 9 close, $171.77")."""
     p = profile_facts(profile)
@@ -272,7 +283,8 @@ def frame():
     ticker = ui.query("t").upper()
     if not ticker:
         st.html('<div class="pv-title"><div class="pv-title__tx"><h1>Company</h1>'
-                '<p class="pv-title__d">Choose a company in the sidebar to see its pages</p></div></div>')
+                '<p class="pv-title__d">Choose a company to see its pages</p></div></div>')
+        ui.lookup("company", st.session_state.get("bip-route", "/company/financials").split("/")[-1])
         return None
     title = data.company_title(ticker)
     loaded = data.load(f"v1/md/{ticker}/header") or view(ticker, "company_profile")
@@ -282,6 +294,8 @@ def frame():
     c = {"ticker": ticker, "period": "quarterly" if ui.query("period") == "quarterly" else "annual",
          "range": ui.query("range") if ui.query("range") in ("3", "10", "all") else "5",
          "name": title["name"], "title": title, "loaded": bool(loaded), "preparing": data.preparing(f"v1/md/{ticker}/header")}
+    reported, choices = ui.currencies(ticker)
+    c["currency"] = ui.query("cur").upper() if ui.query("cur").upper() in choices else reported
     if c["preparing"]:                                # not built yet: "—" everywhere, the page reruns when it lands
         st.html(data.PREPARING_NOTE)
     elif not loaded:
@@ -597,8 +611,10 @@ def ranged_excel(v: dict, base: dict, choice: dict):
         labels = by_label(p["date"] for p in base["periods"])
         start, end = labels[choice["start_dt_shared"]], labels[choice["end_dt_shared"]]
         cols = [(i, p) for i, p in enumerate(base["periods"]) if start <= p["date"] <= end]
+        historical = choice["conversion_mode_select"] == "Historical"
+        rates = [rate_for(base, choice["currency_to_unified"], p["date"], historical) for _, p in cols]
         rows = [{"label": unescape(r["label"]) if v["tab"] == "income_statement" else unescape(r["label"]).strip(),
-                 "values": [None if r["values"][i] is None else r["values"][i] * units[0] for i, _ in cols],
+                 "values": [None if r["values"][i] is None else r["values"][i] * rate * units[0] for (i, _), rate in zip(cols, rates)],
                  "is_bold": r["bold"], "indent": r["indent"], "is_percent": False, "is_text": False, "has_separator": r["grey"],
                  "is_estimated": [False] * len(cols)}
                 for r in base["rows"] if base["keep"] == "all" or any(r["values"][i] is not None for i, _ in cols)]
@@ -617,10 +633,14 @@ def shown_view(c: dict, tab: str):
         return None, None
     control = v["controls"].get("start_dt_shared")
     start = start_for(v, c["range"]) if control else None
-    if not start or start == control["value"] or tab not in (*CUTTERS, "ratings"):
+    shown_in = (v["controls"].get("currency_to_unified") or {}).get("value")
+    to = (c.get("currency") or shown_in) if tab in MONEY_TABS else shown_in
+    if not start or (start == control["value"] and to == shown_in) or tab not in (*CUTTERS, "ratings"):
         return v, published_excel(v)
     base = data.load(f"v1/md/{c['ticker']}/{tab}.{(v.get('period') or 'na').lower()}.base")
     choice = {k: (ctl or {}).get("value") or "" for k, ctl in v["controls"].items()} | {"start_dt_shared": start}
+    if to:
+        choice["currency_to_unified"] = to
     if not base:                                      # Next.js asks the server for this variant; not drawable here
         return v, published_excel(v)
     if tab == "ratings":
@@ -635,7 +655,10 @@ def shown_view(c: dict, tab: str):
             tables = None
     if tables is None:
         return v, published_excel(v)
-    cut = {**v, "tables": tables, "controls": {**v["controls"], "start_dt_shared": {**control, "value": start}}}
+    controls = {**v["controls"], "start_dt_shared": {**control, "value": start}}
+    if to:
+        controls["currency_to_unified"] = {**v["controls"]["currency_to_unified"], "value": to}
+    cut = {**v, "tables": tables, "controls": controls}
     return cut, ranged_excel(v, base, choice)
 
 

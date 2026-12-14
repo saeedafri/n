@@ -68,7 +68,7 @@ if c:
     f = forecast(forecast_view)
     key_stats = company.view(ticker, "key_stats", period)
     consensus = company.estimates(company.view(ticker, "estimates", period))
-    income, _ = company.shown_view(c, "income_statement")
+    income, _ = company.shown_view({**c, "currency": None}, "income_statement")   # the forecasts are in US dollars: no Currency filter here
     cards = forecast_cards(f, key_stats, consensus)
     name = lambda col: company.period_name(col, period)
 

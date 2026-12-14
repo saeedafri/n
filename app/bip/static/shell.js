@@ -12,7 +12,7 @@ const PRODUCTS = [
 ];
 const RESEARCH_LIBRARY = "https://researchlib.coresight.com/";
 const FEEDBACK = "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5H11l-4 3.5V16H5.5A1.5 1.5 0 0 1 4 14.5v-8A1.5 1.5 0 0 1 5.5 5z";
-const FILTER_KEYS = ["period", "range", "adj", "companies"];
+const FILTER_KEYS = ["period", "range", "cur", "adj", "companies"];
 const LOGOUT = "M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10";
 const { esc, icon, ICONS, link } = bip;
 
@@ -121,14 +121,9 @@ function pickerItems(d, text) {
 
 function sidebar(d) {
   const { viewing, level, route: path, here } = d;
-  const last = bip.last(), lastSector = d.companySector || last.sector;
-  const lastCompany = (bip.companies ?? []).find(c => c.t === last.ticker);
-  const switchTo = [
-    ["macro", "Macro", "/macro", "Macro: United States"],
-    ["sector", "Sector", lastSector ? sectorHref(lastSector) : "/sector", lastSector ? `Sector: ${lastSector}` : "Sector"],
-    ["company", "Company", last.ticker ? `/company/financials?t=${encodeURIComponent(last.ticker)}` : "/company/financials",
-      last.ticker ? `Company: ${lastCompany ? bip.shortName(lastCompany.n) : last.ticker}` : "Company"],
-  ];
+  // Sector and Company open with nothing chosen: the page's search box (and its Recent chips) picks one
+  const switchTo = [["macro", "Macro", "/macro", "Macro: United States"], ["sector", "Sector", "/sector", "Look up a sector"],
+    ["company", "Company", "/company/financials", "Look up a company"]];
   const label = level ? { macro: "Macro", sector: "Sector", company: "Company" }[level] : "";
   const saved = bip.saved(), shown = Math.max(0, 4 - saved.length);
   const card = viewing

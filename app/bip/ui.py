@@ -60,7 +60,7 @@ COMPANY_PAGES = [("Profile", "profile", ""), ("Financials", "financials", ""), (
                  ("Segments", "segments", ""), ("Additional data", "additional", ""), ("Earnings calls", "calls", ""), ("News", "news", "")]
 NO_FILTERS = ("/macro/source", "/macro/market-size")
 PAGE_FILTERS = ("/sector",)   # pages that add a header_filter: their header is drawn once, by header_filter
-FILTER_KEYS = ("period", "range", "adj", "companies")
+FILTER_KEYS = ("period", "range", "cur", "adj", "companies")
 FILTERS = {
     "period": {"fallback": "annual", "company": {"annual": "Annual", "quarterly": "Quarterly"},
                "sector": {"annual": "Latest fiscal year", "quarterly": "Latest quarter"}},
@@ -158,6 +158,7 @@ def loader(module: str) -> str:
 FRAME = st.components.v2.component("bip_frame", js=loader("shell"), isolate_styles=False)
 CHART = st.components.v2.component("bip_chart", js=loader("chart"), isolate_styles=False)
 HOME = st.components.v2.component("bip_home", js=loader("home"), isolate_styles=False)
+LOOKUP = st.components.v2.component("bip_lookup", js=loader("lookup"), isolate_styles=False)
 
 BOOT = """<script>(() => {
   const d = document, h = d.documentElement;
@@ -268,6 +269,13 @@ def filter_url(key: str, value: str) -> str:
     return here(**{key: None if value == FILTERS[key]["fallback"] else value})
 
 
+def currencies(ticker: str) -> tuple[str, list[str]]:
+    """(reported currency, currencies its figures can be shown in) from the company's income statement view."""
+    control = ((data.load(f"v1/md/{ticker}/income_statement.annual") or {}).get("controls") or {}).get("currency_to_unified") or {}
+    reported = control.get("value") or "USD"
+    return reported, control.get("options") or [reported]
+
+
 def header_html(route: str, e: dict, extra: str = "") -> str:
     """The entity header card (parts.tsx EntityHeader with AppShell.tsx Header's filters)."""
     level, viewing = e["level"], e["viewing"]
@@ -277,7 +285,8 @@ def header_html(route: str, e: dict, extra: str = "") -> str:
     options = lambda key, labels: [(text, filter_url(key, value)) for value, text in labels.items()]
     filters = {
         "company": segmented_html("Period basis", options("period", FILTERS["period"]["company"]), FILTERS["period"]["company"][period], "pv-seg")
-        + pill_html("Range", FILTERS["range"]["labels"][rng], options("range", FILTERS["range"]["labels"])),
+        + pill_html("Range", FILTERS["range"]["labels"][rng], options("range", FILTERS["range"]["labels"]))
+        + currency_pill(e["ticker"]) if level == "company" else "",
         "sector": pill_html("Period", FILTERS["period"]["sector"][period], options("period", FILTERS["period"]["sector"])),
         "macro": pill_html("Adjustment", FILTERS["adj"]["labels"][adj], options("adj", FILTERS["adj"]["labels"])),
     }[level]
@@ -304,6 +313,20 @@ def header_html(route: str, e: dict, extra: str = "") -> str:
                  f'<div class="dk-filters as-filters pv-view__f" role="group" aria-label="{escape(f"Filters for {name}, kept on every {name} page")}">'
                  f'{filters}{extra}</div>{save}</div>')
     return head + "</section><script>window.bip?.syncSave?.()</script>"
+
+
+def currency_pill(ticker: str) -> str:
+    """The company header's Currency filter (?cur=EUR; the reported currency is left out of the URL)."""
+    reported, choices = currencies(ticker)
+    shown = query("cur").upper() if query("cur").upper() in choices else reported
+    return pill_html("Currency", shown, [(c, here(cur=None if c == reported else c)) for c in choices])
+
+
+def lookup(kind: str, company_page: str = "financials") -> None:
+    """The search box of the Company and Sector pages with nothing chosen: `kind` "company" or "sector"."""
+    LOOKUP(key="bip_lookup", data={
+        "kinds": [kind], "companyPage": company_page, "sectors": [{"name": s["name"], "companies": s["companies"]} for s in data.sectors()],
+        "label": f"Look up a {kind}", "placeholder": "Target, TGT, Starbucks…" if kind == "company" else "Mass merchants, Coffee & Beverage…"})
 
 
 def shell(current, pages, auth: dict) -> None:
@@ -392,13 +415,15 @@ def footer() -> None:
 
 
 # ── page parts ───────────────────────────────────────────────────────────────────────────────────────────────────────
-def page_title(title: str, sub: str = "", entity_name: str = "", actions: str = "", jump: list[tuple[str, str]] | None = None) -> None:
+def page_title(title: str, sub: str = "", entity_name: str = "", actions: str = "", jump: list[tuple[str, str]] | None = None,
+               jump_label: str = "On this page") -> None:
     """The page title under the header (parts.tsx PageTitle): h1, one-line description, controls on the right
-    (`actions`: segmented_html / pill_html markup) and an "On this page" row (`jump=[("Key stats", "f-key")]`)."""
+    (`actions`: segmented_html / pill_html markup) and a row of links under it (`jump=[("Key stats", "#f-key")]` or
+    other pages' URLs, named by `jump_label`)."""
     sr = f'<span class="dk-sr">{escape(entity_name)}: </span>' if entity_name else ""
     acts = f'<div class="pv-title__acts">{actions}</div>' if actions else ""
-    jumps = ('<div class="pv-jump"><nav class="as-jump" aria-label="On this page">'
-             + "".join(f'<a href="#{escape(i)}">{escape(n)}</a>' for n, i in jump) + "</nav></div>") if jump else ""
+    jumps = (f'<div class="pv-jump"><nav class="as-jump" aria-label="{escape(jump_label)}">'
+             + "".join(f'<a href="{escape(url)}">{escape(n)}</a>' for n, url in jump) + "</nav></div>") if jump else ""
     st.html(f'<div class="pv-title"><div class="pv-title__tx"><h1>{sr}{cell_html(title)}</h1><p class="pv-title__d">{cell_html(sub) if sub else "&nbsp;"}</p></div>{acts}</div>{jumps}')
 
 
