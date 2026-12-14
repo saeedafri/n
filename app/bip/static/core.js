@@ -1,5 +1,5 @@
 // Shared by every BIP component (each one's loader imports it first, from bip/ui.py): the design's icons, the browser store
-// (saved views, recent, last company and sector, theme), links in this app's URL form and in-session navigation.
+// (saved views, recent, last company and sector), links in this app's URL form and in-session navigation.
 // Mirrors BIP-NextJs web/src/shell/{icons,store}.tsx and api.ts; the keys are the Next.js app's own.
 window.bip ??= (() => {
   const ICONS = {
@@ -24,8 +24,6 @@ window.bip ??= (() => {
     layers: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
     building: "M5 20.5V4.5h9v16M14 9.5h5v11M3.5 20.5h17M8 8h3M8 11.5h3M8 15h3",
     dashboard: "M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM4 9.5h16M11 9.5V20",
-    moon: "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z",
-    sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1",
     deltaUp: "M12 5l8 14H4z",
     deltaDown: "M12 19L4 5h16z",
   };
@@ -63,21 +61,17 @@ window.bip ??= (() => {
       }
       return [...exact, ...starts, ...contains].slice(0, 50);
     },
-    /** "/macro/retail-sales?adj=nsa#x" (a Next.js route) → this app's URL "/macro-retail-sales?adj=nsa#x". */
+    /** "/macro/retail-sales?adj=nsa#x" (a route) → this app's URL "/macro-retail-sales?adj=nsa#x"; the app's own pages
+     *  keep main.py's URLs: "/company-filings" → "/company_filings" (ui.py CLASSIC_URLS, set by the loader). */
+    urls: {},
     link: url => {
       const [rest, hash = ""] = url.split("#"), [path, query = ""] = rest.split("?");
-      const page = path === "/" || path === "" ? "/" : "/" + path.replace(/^\/+|\/+$/g, "").replace(/\//g, "-");
+      const route = "/" + path.replace(/^\/+|\/+$/g, "");
+      const page = route === "/" ? "/" : "/" + (self.urls[route] ?? route.slice(1).replace(/\//g, "-"));
       return `${self.base}${page}${query ? `?${query}` : ""}${hash ? `#${hash}` : ""}`;
     },
     /** Opens a page inside this session (the shell's trigger); without the shell yet, an ordinary load. */
     go: url => { if (self.nav) self.nav(url); else location.href = url; },
-    theme: () => document.documentElement.dataset.csTheme === "dark" ? "dark" : "light",
-    setTheme: next => {
-      document.documentElement.dataset.csTheme = next;
-      setItem("bip-theme", next);
-      document.cookie = `bip-theme=${next}; path=/; max-age=31536000; SameSite=Lax`;
-      dispatchEvent(new Event("bip-theme"));
-    },
   };
 
   // st.html's sanitizer drops <svg>: ui.icon() writes <i data-svg="path" class="dk-i">, drawn here as the design's svg

@@ -27,10 +27,10 @@ load_dotenv()
 from core.auth_environment import IS_OIDC_ENV, is_production_deploy, idp_base_url
 
 # ── OIDC Config — selected by ENVIRONMENT (env vars still override each value) ──
-# If APP_ENV / ENVIRONMENT / ENV is 'staging' (or 'stg')       → stage3 IdP + stg client/secret + marketdata-stg
-# If it is 'production' / 'prod' (or anything else = default)   → coresight.com + prod client/secret + marketdata
-# Any single value can still be overridden by its own env var (IDP_BASE_URL,
-# OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, IDP_AUTHORIZE/TOKEN/USERINFO_URL).
+# The provider is always coresight.com (auth_environment.idp_base_url, hard-coded).
+# APP_ENV / ENVIRONMENT / ENV 'staging' (or 'stg') → stg client + marketdata-stg redirect;
+# 'production' / 'prod' (or anything else) → marketdata redirect. OIDC_CLIENT_ID,
+# OIDC_CLIENT_SECRET and OIDC_REDIRECT_URI can still be overridden by their env vars.
 _oidc_env_vals   = {os.getenv(_k, "").strip().lower() for _k in ("APP_ENV", "ENVIRONMENT", "ENV")}
 _OIDC_IS_PROD    = bool(_oidc_env_vals & {"production", "prod"})
 _OIDC_IS_STAGING = bool(_oidc_env_vals & {"staging", "stg"}) and not _OIDC_IS_PROD
@@ -43,9 +43,9 @@ else:  # production (or default)
     _DEF_CLIENT_SECRET = ""  # App Settings only, never in code
     _DEF_REDIRECT      = "https://marketdata.coresight.com"
 IDP_BASE_URL        = idp_base_url()   # shared with logout_bridge.py — must not diverge
-IDP_AUTHORIZE_URL   = os.getenv("IDP_AUTHORIZE_URL")   or f"{IDP_BASE_URL}/csr-idp/authorize"
-IDP_TOKEN_URL       = os.getenv("IDP_TOKEN_URL")       or f"{IDP_BASE_URL}/csr-idp/token"
-IDP_USERINFO_URL    = os.getenv("IDP_USERINFO_URL")    or f"{IDP_BASE_URL}/wp-json/csr-idp/v1/userinfo"
+IDP_AUTHORIZE_URL   = f"{IDP_BASE_URL}/csr-idp/authorize"
+IDP_TOKEN_URL       = f"{IDP_BASE_URL}/csr-idp/token"
+IDP_USERINFO_URL    = f"{IDP_BASE_URL}/wp-json/csr-idp/v1/userinfo"
 OIDC_CLIENT_ID      = os.getenv("OIDC_CLIENT_ID")     or _DEF_CLIENT_ID
 OIDC_CLIENT_SECRET  = os.getenv("OIDC_CLIENT_SECRET") or _DEF_CLIENT_SECRET  # empty: sign-in fails closed
 OIDC_REDIRECT_URI   = os.getenv("OIDC_REDIRECT_URI")  or _DEF_REDIRECT

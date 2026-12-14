@@ -45,6 +45,12 @@ LOCAL_PAGES = {"/earnings_calls": "/earnings-calls", "/newsroom": "/news", "/cal
                "/home": "/", "/screening": "/screening", "/live_earnings_transcript": "/live-transcript",
                "/company_filings_add_files": "/add-files", "/retailer_adding": "/retailers", "/access_management": "/access-management",
                "/logs": "/logs", "/login": "/", "/earnings_calendar": "/calendar"}
+# The app's own pages keep the URLs main.py gave them (/company_filings, /market_data, /earnings_calls, …): a BIP route
+# with one of these is served at that URL, never a renamed one. Bookmarks and shared links depend on them.
+CLASSIC_URLS: dict[str, str] = {}
+for old, route in LOCAL_PAGES.items():
+    if route != "/":
+        CLASSIC_URLS.setdefault(route, old.strip("/"))   # first wins: /calendar, not /earnings_calendar
 MACRO_PAGES = [("Overview", "/macro"), ("Retail sales", "/macro/retail-sales"), ("Retail inflation", "/macro/inflation"),
                ("Goods imports", "/macro/imports"), ("Personal income", "/macro/income"), ("BEA tables", "/macro/bea"),
                ("Source data", "/macro/source"), ("Market size forecasting", "/macro/market-size")]
@@ -92,8 +98,9 @@ ROUTES = [
 
 # ── routes and links ─────────────────────────────────────────────────────────────────────────────────────────────────
 def url_path(route: str) -> str:
-    """A Next.js route as this app's one-segment url path: "/macro/retail-sales" → "macro-retail-sales", "/" → ""."""
-    return route.strip("/").replace("/", "-")
+    """A route as this app's one-segment url path: the app's own pages keep main.py's ("/company-filings" →
+    "company_filings"); BIP's own pages: "/macro/retail-sales" → "macro-retail-sales", "/" → ""."""
+    return CLASSIC_URLS.get(route) or route.strip("/").replace("/", "-")
 
 
 ROUTE_OF = {url_path(r): r for r, _ in ROUTES}
@@ -101,7 +108,7 @@ ROUTE_OF = {url_path(r): r for r, _ in ROUTES}
 
 def page_file(route: str) -> str:
     """The page file for a route, relative to app/: "/macro/retail-sales" → "bip/pages/macro_retail_sales.py"."""
-    name = {"/": "home", "/home": "old_home"}.get(route, url_path(route).replace("-", "_"))
+    name = {"/": "home", "/home": "old_home"}.get(route, route.strip("/").replace("/", "_").replace("-", "_"))
     return f"bip/pages/{name}.py"
 
 
@@ -143,6 +150,7 @@ def loader(module: str) -> str:
     sends a few hundred bytes instead of the scripts."""
     return (f'export default async function (c) {{\n  const at = p => new URL(p, location.href).href;\n'
             f'  await import(at("{static_url("core.js")}"));\n  window.bip.base = "{base_path()}";\n'
+            f'  window.bip.urls = {json.dumps(CLASSIC_URLS)};\n'
             f'  window.bip.static = "{base_path()}/component/{STATIC_NAME}";\n'
             f'  return (await import(at("{static_url(module + ".js")}"))).default(c);\n}}\n')
 
@@ -158,8 +166,7 @@ BOOT = """<script>(() => {
   for (const [id, href] of %s) if (!d.getElementById(id)) {
     const l = d.createElement("link"); l.id = id; l.rel = "stylesheet"; l.href = href; d.head.appendChild(l);
   }
-  let t = null; try { t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("bip-theme"); } catch (e) {}
-  h.dataset.csTheme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  h.dataset.csTheme = "light";   // one theme: the design has no dark/light switch
   h.dataset.csDensity = "compact"; h.setAttribute("data-mvp", ""); h.classList.add("dx-js"); h.lang = "en";
   d.body.classList.add("dk-root", "as-app", "pv-app"); d.body.dataset.product = "bip";
 })();</script>"""
@@ -310,13 +317,15 @@ def shell(current, pages, auth: dict) -> None:
     e = entity(route, params)
     me = data.me(auth)
     sent = st.session_state.get("bip-companies-sent")
-    state = FRAME(key="bip_frame", on_nav_change=lambda: None, data={
+    state = FRAME(key="bip_frame", on_nav_change=lambda: None, on_feedback_change=lambda: None, data={
         "route": route, "query": params, "me": me, "level": e["level"], "here": e["here"], "ticker": e["ticker"],
         "viewing": e["viewing"], "companyPage": e["company_page"], "keep": e["keep"], "companySector": e["company_sector"],
         "recent": e["recent"], "sectors": [{"name": s["name"], "companies": s["companies"]} for s in data.sectors()],
         "watchlists": data.watchlists(me["email"]), "companies": None if sent else data.companies(),
     })
     st.session_state["bip-companies-sent"] = True
+    if state.feedback:
+        send_feedback(me["email"], state.feedback)
     if state.nav:
         follow(state.nav, current, pages)
     st.session_state["bip-entity"] = e
@@ -330,6 +339,17 @@ def shell(current, pages, auth: dict) -> None:
         st.error(problem, icon=":material/cloud_off:")
     if route not in PAGE_FILTERS:
         draw_header()
+
+
+def send_feedback(email: str, raw: str) -> None:
+    """Send feedback from the rail: written to the server log (the /logs page) until it has a destination."""
+    from utils.server_logger import log_warning
+    try:
+        sent = json.loads(raw)
+        log_warning(f"[FEEDBACK] user={email} | kind={sent.get('kind', '')} | page={sent.get('page', '')} | {sent.get('text', '')[:4000]!r}")
+        st.toast("Thanks. Your feedback was sent.", icon=":material/check:")
+    except (TypeError, ValueError):
+        st.toast("Your feedback could not be sent. Please try again.", icon=":material/error:")
 
 
 def draw_header() -> None:

@@ -22,13 +22,9 @@ from streamlit.web.server import routes
 
 PagesManager.uses_pages_directory = False
 
-# BIP-NextJs web/app/layout.tsx THEME, plus the canvas colour (design.css --pv-canvas) for the empty page before the app draws
-THEME_HEAD = (b'<script>try{var t=new URLSearchParams(location.search).get("theme")||localStorage.getItem("bip-theme"),'
-              b'm=matchMedia("(prefers-color-scheme: dark)"),set=function(v){document.documentElement.setAttribute("data-cs-theme",v)};'
-              b'if(t==="light"||t==="dark")set(t);else{set(m.matches?"dark":"light");'
-              b'm.addEventListener("change",function(e){if(!localStorage.getItem("bip-theme"))set(e.matches?"dark":"light")})}}catch(e){}</script>'
-              b'<style>html,html body,html .stApp{background:#F4F5FA}html[data-cs-theme="dark"],html[data-cs-theme="dark"] body,'
-              b'html[data-cs-theme="dark"] .stApp{background:#101013;color-scheme:dark}#cs-boot-overlay,#sip-boot{display:none!important}</style>')
+# the light theme (the only one), plus the canvas colour (design.css --pv-canvas) for the empty page before the app draws
+THEME_HEAD = (b'<script>document.documentElement.setAttribute("data-cs-theme","light")</script>'
+              b'<style>html,html body,html .stApp{background:#F4F5FA}#cs-boot-overlay,#sip-boot{display:none!important}</style>')
 
 
 def with_theme(path: str) -> bytes:

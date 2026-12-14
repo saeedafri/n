@@ -4,7 +4,7 @@ the look of its Next.js page (BIP-NextJs web/src/sector/legacy.css and the compo
 
 `run(name, css, frames)`: `css` is the page's own rules, scoped by `{page}` (its legacy container); `frames` maps an
 iframe selector (Streamlit components: FullCalendar, AG Grid, the PDF viewer) to CSS put inside that iframe, with the
-design tokens it names copied in from the page, again whenever the theme changes; the iframe's body gets the id
+design tokens it names copied in from the page; the iframe's body gets the id
 `bip-frame`, so rules written `#bip-frame …` beat the component's own `!important` CSS.
 """
 from __future__ import annotations
@@ -66,7 +66,7 @@ body:has({page}) [data-baseweb="popover"] :is(ul, [role="listbox"]) { background
 """
 
 # installed once per browser page: puts each registered selector's CSS (with the tokens it names) into matching
-# iframes when they load, and again on a theme change; points the old page's links to the classic paths
+# iframes when they load; points the old page's links to the classic paths
 # (/company_filings?ticker=, /market_data?…, also those opening a new tab) at this app's routes, as Next.js localHref does
 FRAMES = """<script>(() => {
   const w = window, reg = w.bipFrames = Object.assign(w.bipFrames || {}, %s), paths = %s;
@@ -101,7 +101,7 @@ FRAMES = """<script>(() => {
     const vars = names.map(n => `${n}:${top.getPropertyValue(n).trim()}`).join(";");
     let s = doc.getElementById("bip-frame-css");
     if (!s) { s = doc.createElement("style"); s.id = "bip-frame-css"; doc.head.appendChild(s); }
-    const text = `:root{${vars};color-scheme:${document.documentElement.dataset.csTheme === "dark" ? "dark" : "light"}}\\n${css}`;
+    const text = `:root{${vars};color-scheme:light}\\n${css}`;
     if (s.textContent !== text) s.textContent = text;
     if (doc.head.lastElementChild !== s) doc.head.appendChild(s);
   };
@@ -109,7 +109,6 @@ FRAMES = """<script>(() => {
   all();
   if (!w.bipFramesOn) {
     w.bipFramesOn = 1;
-    addEventListener("bip-theme", () => setTimeout(all, 0));
     let t = 0;
     new MutationObserver(() => { clearTimeout(t); t = setTimeout(all, 120); }).observe(document.body, { childList: true, subtree: true });
     setInterval(all, 1500);   // a component redraws its own document (FullCalendar's view switch) without a DOM change here

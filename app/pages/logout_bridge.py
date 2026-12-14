@@ -316,7 +316,18 @@ if not id_token_hint:
             recovery_source = "id_token_file"
             slog_warning(f"[LOGOUT] Step 1 — id_token recovered from its file | session_id={_slim_session_id[:8]}")
 
-if not id_token_hint:
+if id_token_hint:
+    # a token from another provider (a stage3 sign-in kept from before the switch to coresight.com) is refused
+    # with "Invalid id_token_hint" and strands the user on the provider's error page: sign out here instead
+    try:
+        _claims_part = id_token_hint.split(".")[1]
+        _issuer = _json.loads(base64.urlsafe_b64decode(_claims_part + "=" * (-len(_claims_part) % 4))).get("iss", "")
+    except Exception:
+        _issuer = ""
+    if _issuer.rstrip("/") != IDP_BASE_URL:
+        slog_warning(f"[LOGOUT] Step 1 — id_token issued by {_issuer!r}, not {IDP_BASE_URL!r} — local-only logout")
+        id_token_hint = ""
+else:
     slog_warning("[LOGOUT] Step 1 — id_token NOT found in any source — local-only logout")
 
 log_timing(

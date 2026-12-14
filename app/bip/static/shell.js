@@ -1,10 +1,17 @@
 // The BIP frame (BIP-NextJs web/src/shell/AppShell.tsx Rail, Sidebar and Picker; same markup and classes), fixed to
 // the left of the page. bip/ui.py shell() sends what the URL decides (the Viewing card and its pages, the user, the
-// lists); what the Next.js app keeps in the browser (saved views, recent visits, last company and sector, theme, the
+// lists); what the Next.js app keeps in the browser (saved views, recent visits, last company and sector, the
 // rail's pin) is read here, under the same keys. Its trigger "nav" is how every link opens a page in this session.
 const TOOLS = [["Screening", "/screening"], ["Calendar", "/calendar"], ["News", "/news"], ["Earnings calls", "/earnings-calls"],
   ["Company filings", "/company-filings"], ["Live transcript", "/live-transcript"]];
 const ADMIN = [["Logs", "/logs"]];
+// the rail's data products: [name, icon, [[page, link], …]]; a link starting "/" opens inside BIP, any other in a new tab
+const PRODUCTS = [
+  ["BIP", bip.ICONS.chart, [["Home", "/"], ["Macro", "/macro"]]],
+  ["REIP", bip.ICONS.building, [["Home", "https://sip-portal-stg.coresight.com/"]]],
+];
+const RESEARCH_LIBRARY = "https://researchlib.coresight.com/";
+const FEEDBACK = "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5H11l-4 3.5V16H5.5A1.5 1.5 0 0 1 4 14.5v-8A1.5 1.5 0 0 1 5.5 5z";
 const FILTER_KEYS = ["period", "range", "adj", "companies"];
 const LOGOUT = "M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10";
 const { esc, icon, ICONS, link } = bip;
@@ -17,30 +24,47 @@ const sectorHref = s => `/sector?s=${encodeURIComponent(s)}`;
 const current = on => on ? ` aria-current="page"` : "";
 const a = (href, inner, attrs = "") => `<a href="${esc(link(href))}"${attrs}>${inner}</a>`;
 
-function rail(me) {
-  const dark = bip.theme() === "dark", pinned = !!bip.pinned;
+function rail(me, path) {
+  const pinned = !!bip.pinned;
   const who = me.name || me.email || "";
   const initials = who.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
   const pinTitle = pinned ? "Let the sidebar collapse" : "Keep the sidebar open";
+  const go = (href, label) => href.startsWith("/")
+    ? a(href, `<span class="as-lbl">${esc(label)}</span>`, ` class="as-row as-row--kid"${current(path === href)}`)
+    : `<a class="as-row as-row--kid" href="${esc(href)}" target="_blank" rel="noopener"><span class="as-lbl">${esc(label)}</span>${icon(ICONS.external, "dk-ext as-fade")}<span class="dk-sr"> (opens in a new tab)</span></a>`;
+  const group = (name, iconPath, items, here = false) => `<details class="as-grp" data-grp="${esc(name)}"${bip.railOpen.has(name) ? " open" : ""}>
+      <summary class="as-row"${here ? ` aria-current="true"` : ""}>${icon(iconPath)}<span class="as-lbl">${esc(name)}</span>${icon(ICONS.down, "as-grp__chev as-fade")}</summary>
+      <div class="as-grp__kids as-fade">${items.map(([label, href]) => go(href, label)).join("")}</div></details>`;
   return `<div class="as-nav" data-as-nav=""><aside class="as-side" id="as-side" aria-label="Coresight Research">
     <div class="as-side__top">
       <button class="as-toggle" type="button" aria-pressed="${pinned}" aria-controls="as-side" title="${pinTitle}" data-act="pin">${icon(ICONS.panel)}<span class="dk-sr">${pinTitle}</span></button>
       ${a("/", `<svg class="dk-logo" viewBox="0 0 3005.73 1348" width="71" height="32" aria-hidden="true"><use href="${bip.static}/logo.svg#logo"/></svg>`, ` class="as-logo" aria-label="BIP home"`)}
       <span class="dk-beta as-fade">Beta</span>
     </div>
-    <nav class="as-side__scroll" aria-label="Sessions and data">
-      <a class="as-row" href="https://coresight.com/research/" target="_blank" rel="noopener">${icon(ICONS.library)}<span class="as-lbl">Research library</span>${icon(ICONS.external, "dk-ext as-fade")}<span class="dk-sr"> (opens in a new tab)</span></a>
+    <nav class="as-side__scroll" aria-label="Coresight products">
+      <a class="as-row" href="${RESEARCH_LIBRARY}" target="_blank" rel="noopener">${icon(ICONS.library)}<span class="as-lbl">Research library</span>${icon(ICONS.external, "dk-ext as-fade")}<span class="dk-sr"> (opens in a new tab)</span></a>
       <p class="as-label"><span class="as-fade">Data products</span></p>
-      ${a("/", `${icon(ICONS.chart)}<span class="as-lbl">BIP</span><span class="as-row__end as-fade">Business intelligence</span>`, ` class="as-row" aria-current="true"`)}
+      ${PRODUCTS.map(([name, iconPath, pages]) => group(name, iconPath, pages, name === "BIP")).join("")}
+      ${group("All data products", ICONS.layers, PRODUCTS.map(([name, , pages]) => [name, pages[0][1]]))}
     </nav>
     <div class="as-side__foot">
-      <button class="as-row" type="button" data-act="theme" aria-label="${dark ? "Switch to light theme" : "Switch to dark theme"}">${icon(dark ? ICONS.sun : ICONS.moon)}<span class="as-lbl">${dark ? "Light theme" : "Dark theme"}</span></button>
+      <button class="as-row" type="button" data-act="feedback">${icon(FEEDBACK)}<span class="as-lbl">Send feedback</span></button>
       <div class="as-row as-row--who"><span class="dk-avatar" aria-hidden="true">${esc(initials || "·")}</span>
         <span class="as-lbl as-who"><b>${esc(me.name || "Signed in")}</b><span>${esc(me.email || "")}</span></span></div>
       ${a("/?action=logout", `${icon(LOGOUT)}<span class="as-lbl">Log out</span>`, ` class="as-row"`)}
     </div>
   </aside></div>`;
 }
+
+/** Send feedback: kind and text, sent to the server through the frame's "feedback" trigger. */
+const FEEDBACK_DIALOG = `<dialog class="bip-fb" id="bip-fb" aria-labelledby="bip-fb-h"><form method="dialog">
+  <h2 id="bip-fb-h">Send feedback</h2>
+  <fieldset class="bip-fb__kind"><legend class="dk-sr">Kind of feedback</legend>
+    ${["Problem", "Idea", "Other"].map((k, i) => `<label><input type="radio" name="kind" value="${k}"${i ? "" : " checked"}><span>${k}</span></label>`).join("")}</fieldset>
+  <label class="bip-fb__lbl" for="bip-fb-text">What would you like to tell us?</label>
+  <textarea id="bip-fb-text" name="text" rows="5" maxlength="4000" required></textarea>
+  <div class="bip-fb__acts"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="submit" value="send" class="bip-fb__send">Send</button></div>
+</form></dialog>`;
 
 function picker(inner, buttonClass, buttonLabel) {
   return `<div class="dk-pick as-pick a2-pick pv-pick">
@@ -53,13 +77,12 @@ function picker(inner, buttonClass, buttonLabel) {
 }
 
 function topBar() {
-  const dark = bip.theme() === "dark", open = document.body.dataset.drawer === "open";
+  const open = document.body.dataset.drawer === "open";
   return `<a class="as-skip" href="#main">Skip to the page</a>
     <header class="bip-mbar">
       <button class="dk-icon-btn" type="button" data-act="drawer" aria-expanded="${open}" aria-controls="bip-nav">${icon(open ? ICONS.close : ICONS.menu)}<span class="dk-sr">Menu</span></button>
       ${a("/", `<svg class="dk-logo" viewBox="0 0 3005.73 1348" width="71" height="32" aria-hidden="true"><use href="${bip.static}/logo.svg#logo"/></svg>`, ` class="as-logo" aria-label="BIP home"`)}
       <span class="bip-mbar__name">BIP</span>
-      <button class="dk-icon-btn" type="button" data-act="theme" aria-label="${dark ? "Switch to light theme" : "Switch to dark theme"}">${icon(dark ? ICONS.sun : ICONS.moon)}</button>
     </header>
     <button class="bip-scrim" type="button" tabindex="-1" aria-hidden="true" data-act="scrim"></button>`;
 }
@@ -141,6 +164,8 @@ function sidebar(d) {
 export default function (component) {
   const { data: d, parentElement, setTriggerValue } = component;
   bip.nav = href => setTriggerValue("nav", href);
+  bip.feedback = value => setTriggerValue("feedback", value);
+  bip.railOpen ??= new Set(["BIP"]);
   bip.arrived(link(d.here));
   if (d.companies) { bip.companies = d.companies; dispatchEvent(new Event("bip-companies")); }
   if (bip.pinned === undefined) {   // once per load: ?pinned=1|0 sets and stores the pin, ?fly=open reveals the rail (AppShell.tsx)
@@ -168,7 +193,7 @@ export default function (component) {
   root.data = d;
   const draw = () => {
     if (root.querySelector("#as-pick-pop:popover-open")) return;   // a redraw while the picker is open keeps it open
-    root.innerHTML = topBar() + rail(root.data.me) + sidebar(root.data);
+    root.innerHTML = topBar() + rail(root.data.me, root.data.route) + sidebar(root.data);
   };
   draw();
   bip.syncSave();
@@ -182,7 +207,7 @@ export default function (component) {
       try { sessionStorage.setItem("cs-nav-a-pinned", bip.pinned ? "1" : ""); } catch { /* storage off */ }
       if (bip.pinned) document.body.dataset.primary = "pinned"; else delete document.body.dataset.primary;
       draw();
-    } else if (act === "theme") bip.setTheme(bip.theme() === "dark" ? "light" : "dark");
+    } else if (act === "feedback") document.getElementById("bip-fb")?.showModal();
     else if (act === "drawer") setDrawer(document.body.dataset.drawer !== "open");
     else if (act === "scrim" || (document.body.dataset.drawer === "open" && e.target.closest("#bip-nav a"))) setDrawer(false);
   };
@@ -214,7 +239,20 @@ export default function (component) {
   root.addEventListener("pointerleave", e => { if (e.target.classList?.contains("as-nav")) e.target.querySelector(".as-side")?.removeAttribute("data-esc"); }, true);
   root.addEventListener("focusout", e => { const side = root.querySelector(".as-side"); if (side && !side.contains(e.relatedTarget)) side.removeAttribute("data-esc"); });
   addEventListener("bip-store", draw);
-  addEventListener("bip-theme", draw);
+  root.addEventListener("toggle", e => {   // the rail's groups stay as the user left them across redraws
+    const name = e.target.dataset?.grp;
+    if (name) e.target.open ? bip.railOpen.add(name) : bip.railOpen.delete(name);
+  }, true);
+  if (!document.getElementById("bip-fb")) {
+    parentElement.insertAdjacentHTML("beforeend", FEEDBACK_DIALOG);
+    const dialog = document.getElementById("bip-fb");
+    dialog.addEventListener("close", () => {
+      const form = dialog.querySelector("form"), text = form.text.value.trim();
+      if (dialog.returnValue === "send" && text)
+        bip.feedback(JSON.stringify({ kind: form.kind.value, text, page: location.pathname + location.search }));
+      form.reset();
+    });
+  }
   matchMedia("(min-width: 900px)").addEventListener("change", e => { if (e.matches) setDrawer(false); });
 }
 
