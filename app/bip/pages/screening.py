@@ -31,7 +31,8 @@ state = st.session_state
 link = ui.query("mode")
 if link in MODES and state.get("scr-mode-link") != link:
     state["scr-mode-link"] = link
-    state.scr_screen_for = state.scr_screen_for_radio = state["scr-mode-shown"] = MODES[link]
+    state.scr_screen_for = state["scr-mode-shown"] = MODES[link]
+    state.pop("scr_screen_for_radio", None)   # the radio takes it from scr_screen_for (index=); setting both made Streamlit warn
 
 # the results grids (AG Grid, an iframe) on the tokens, so they follow the theme as Next.js's grid does
 GRID = """

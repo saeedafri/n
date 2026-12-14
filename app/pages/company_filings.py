@@ -3303,6 +3303,59 @@ _PRESENTATION_DOC_TYPES = ("Investor Presentations", "Call Transcripts", "Shareh
                            "Press Releases", "Other Exhibits")
 
 
+# Search inside an exhibit (press release, presentation, transcript, letter): these have no extracted metrics, so the
+# filing's Search Metrics panel does not apply; this marks the word in the document itself.
+DOC_HIGHLIGHT_SCRIPT = """<script>(function () {
+  var word = %s, lower = word.toLowerCase(), hits = [], nodes = [], node;
+  var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while ((node = walk.nextNode())) if (!/^(SCRIPT|STYLE|NOSCRIPT)$/.test(node.parentNode.nodeName)) nodes.push(node);
+  nodes.forEach(function (n) {
+    var text = n.nodeValue, low = text.toLowerCase(), at = low.indexOf(lower), from = 0;
+    if (at < 0) return;
+    var frag = document.createDocumentFragment();
+    while (at >= 0) {
+      frag.appendChild(document.createTextNode(text.slice(from, at)));
+      var mark = document.createElement("mark");
+      mark.textContent = text.slice(at, at + word.length);
+      mark.style.cssText = "background:#FFE58A;color:inherit;padding:0;border-radius:2px";
+      frag.appendChild(mark); hits.push(mark);
+      from = at + word.length; at = low.indexOf(lower, from);
+    }
+    frag.appendChild(document.createTextNode(text.slice(from)));
+    n.parentNode.replaceChild(frag, n);
+  });
+  var bar = document.createElement("div"), current = 0;
+  bar.id = "cs-doc-search";
+  bar.style.cssText = "position:fixed;top:8px;right:8px;z-index:9999;display:flex;gap:6px;align-items:center;padding:4px 8px;"
+    + "border-radius:8px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222";
+  function show(i) {
+    if (!hits.length) return;
+    hits[current].style.background = "#FFE58A";
+    current = (i + hits.length) %% hits.length;
+    hits[current].style.background = "#FF9F43";
+    hits[current].scrollIntoView({block: "center"});
+    bar.firstChild.textContent = (current + 1) + " of " + hits.length;
+  }
+  bar.innerHTML = "<span></span>";
+  if (hits.length) {
+    ["\u2039", "\u203a"].forEach(function (label, i) {
+      var b = document.createElement("button"); b.textContent = label; b.setAttribute("aria-label", i ? "Next match" : "Previous match");
+      b.style.cssText = "border:0;background:#eee;border-radius:4px;width:24px;height:22px;cursor:pointer";
+      b.onclick = function () { show(current + (i ? 1 : -1)); }; bar.appendChild(b);
+    });
+    show(0);
+  } else bar.firstChild.textContent = "No matches";
+  document.body.appendChild(bar);
+})();</script>"""
+
+
+def pdf_pages_with(data: bytes, keyword: str) -> List[int]:
+    """The 1-based pages of a PDF whose text contains keyword (any case)."""
+    import fitz
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        return [i for i, page in enumerate(doc, start=1) if keyword.lower() in page.get_text("text").lower()]
+
+
 def _render_presentation_document(company: str, doc_type: str, year: str,
                                   item: Optional[Dict[str, Any]]) -> None:
     """Main viewer for an 8-K / 6-K EX-99 exhibit (presentation, transcript, letter, press release, other)."""
@@ -3325,6 +3378,11 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
         unsafe_allow_html=True,
     )
 
+    keyword = ""
+    if item["ext"] in (".pdf", ".htm", ".html"):
+        keyword = st.text_input("Search this document", placeholder="Search this document, e.g. revenue",
+                                key=f"cf_doc_search_{item['blob']}", label_visibility="collapsed").strip()
+
     if item["ext"] == ".pdf":
         # PDF.js viewer, as for filing PDFs: Chrome will not run its PDF plugin inside Streamlit's
         # sandboxed component iframe, so an iframe of the blob URL stayed blank.
@@ -3336,7 +3394,12 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
         if not data:
             st.error("This document could not be loaded from storage.")
             return
-        _render_pdf_viewer(item["blob"], pdf_bytes=data)
+        pages = pdf_pages_with(data, keyword) if keyword else []
+        if keyword:
+            st.caption(f"“{keyword}” is on page{'s' if len(pages) > 1 else ''} {', '.join(map(str, pages[:30]))}"
+                       + (" and more" if len(pages) > 30 else "") if pages else f"No matches for “{keyword}”.")
+        _render_pdf_viewer(item["blob"], highlight_page=pages[0] if pages else 0,
+                           highlight_keyword=keyword if pages else "", pdf_bytes=data)
         return
 
     if item["ext"] not in (".htm", ".html"):
@@ -3356,6 +3419,8 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
     if not doc:
         st.error("This document could not be loaded from storage.")
         return
+    if keyword:
+        doc += DOC_HIGHLIGHT_SCRIPT % json.dumps(keyword).replace("</", "<\\/")
     # Same transport as the filing viewer: register on /media every run, then a small loader
     # fetches it and writes it into the frame (/media serves HTML as octet-stream).
     url = serve_bytes(doc.encode("utf-8"), "text/html; charset=utf-8", item["document"],

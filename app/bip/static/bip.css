@@ -191,3 +191,8 @@ section[data-testid="stMain"]:focus { outline: none; }
 .bip-fb__acts .bip-fb__send { background: var(--cs-color-brand-accent); color: #fff; }
 .bip-fb__acts .bip-fb__send:hover { background: var(--cs-color-red-10, var(--cs-color-brand-accent)); }
 @media (pointer: coarse) { .bip-fb__acts button, .bip-fb__kind span { min-height: var(--cs-size-target); } }
+
+/* Streamlit's text boxes, dropdowns, date boxes, radios and checkboxes show focus themselves (their border, Base Web's own
+   ring); design.css's ring for every input (.dk-root :where(input, …):focus-visible) drew a second, grey box around the
+   small inner field, the caret's box. Off inside Streamlit's widgets only; links, buttons and the design's own fields keep it. */
+.dk-root .stApp [data-baseweb] :is(input, textarea):focus-visible { outline: none; }

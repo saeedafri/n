@@ -23,18 +23,25 @@ def day(text: str):
 
 if link != state.get("news-link"):
     state["news-link"] = link
+    # only the values the page draws its widgets from: the page passes each widget its value (value= / index=), and
+    # a widget whose own key was also set here made Streamlit print "created with a default value but also had its
+    # value set via the Session State API" (a watch list link from the sidebar showed it). Each widget's old key is
+    # dropped, so it starts from the page's value.
     if "q" in link:
-        state.news_search = state.news_search_input = link["q"][:200]
+        state.news_search = link["q"][:200]
+        state.pop("news_search_input", None)
     if link.get("sort") in ("Latest", "Earliest"):
-        state.news_sort_order = state.news_sort_select = link["sort"]
+        state.news_sort_order = link["sort"]
+        state.pop("news_sort_select", None)
     if "sector" in link:
-        state.news_selected_sector = state.news_sector_select = link["sector"]
+        state.news_selected_sector = link["sector"]
+        state.pop("news_sector_select", None)
     if "wl" in link:
         email = (state.get("auth_data") or {}).get("user_email", "")
         chosen = next((w for w in data.watchlists(email) if w["label"] == link["wl"]), None)
         if chosen:
-            state.news_watchlist_filter = chosen["label"]
             state.news_active_watchlist_id, state.news_active_watchlist_name = chosen["id"], chosen["name"]
+            state.pop("news_watchlist_filter", None)
     # dates and extra feed batches apply after the page's first run has set its own (it resets both on a first visit)
     state["news-pending"] = {"from": day(link.get("from", "")), "to": day(link.get("to", "")),
                              "more": min(int(link["more"]), 40) if link.get("more", "").isdigit() else 0}
