@@ -4,7 +4,7 @@ import re
 
 import streamlit as st
 
-from bip import company, ui
+from bip import company, data, ui
 
 MISSING = [
     ("Sales drivers", ["Comparable sales change", "Stores comparable sales", "Digital comparable sales", "Traffic change", "Average ticket change"]),
@@ -14,6 +14,9 @@ MISSING = [
 
 c = company.frame()
 if c:
+    if not data.FILES:
+        from bip import build_company
+        build_company.sec_on_open(c["ticker"])        # only this page starts the live SEC (+ sqft) lookup
     view, excel = company.shown_view(c, "ratings")
     t = company.table(view)
     store_rows = next((s["rows"] for s in t["sections"] if s["name"].startswith("Store Count")), [])
@@ -28,7 +31,7 @@ if c:
     ui.page_title("Additional data", "Operating metrics · company-reported, outside the three statements · "
                   + (f"fiscal years end {fiscal}" if fiscal else "by fiscal year")
                   + (" (annual only, from the 10-K)" if c["period"] == "quarterly" else ""), entity_name=c["name"])
-    if view is None:
+    if view is None and not c["preparing"]:
         st.html('<p class="dx-note" role="alert">The operating metrics could not be loaded. Reload the page to try again.</p>')
 
     with ui.grid():

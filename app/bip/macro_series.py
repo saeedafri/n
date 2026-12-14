@@ -12,7 +12,7 @@ from html import escape
 import streamlit as st
 
 from bip import data, ui
-from bip.macro_format import MINUS, billions, fixed, grouped, month_name, months_before, rate, release_time, sentence, signed
+from bip.macro_format import PREPARING, MINUS, billions, fixed, grouped, month_name, months_before, rate, release_time, sentence, signed
 
 RANGES = {"3M": 3, "1Y": 12, "2Y": 24, "All": math.inf}
 SHOWN, FOLD_AFTER = 12, 4
@@ -279,7 +279,7 @@ def page(series: str) -> None:
     title = TITLES[series]
     if d is None:
         ui.page_title(title, "", entity_name="United States")
-        st.html(f'<p class="dk-empty" role="alert"><b>Could not load this page</b>{escape(error)}</p>')
+        st.html('<p class="dx-note" role="status">Preparing data…</p>' if error == PREPARING else f'<p class="dk-empty" role="alert"><b>Could not load this page</b>{escape(error)}</p>')
         return
     view = BUILD[series](d)
     choices = [(c["key"], choice_name(c)) for c in d["categories"]]

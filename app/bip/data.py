@@ -73,6 +73,16 @@ def load(name: str, default=None):
         return default
 
 
+PREPARING_NOTE = '<p class="dx-note" role="status">Preparing data…</p>'
+
+
+def preparing(name: str | None = None) -> bool:
+    """True when this page run read `name` (None: any name) that the builder process has not written yet: the page
+    reruns when it lands (bip_app.py), so it shows "—" and PREPARING_NOTE, never an error."""
+    checks = getattr(store.WAITING, "checks", {})
+    return bool(checks) if name is None else name in checks
+
+
 def source_problem() -> str:
     """Why BIP's data can't be read, in words an admin can act on; "" when it can."""
     return f"BIP_DATA=files, but {PUB} is not on this server." if FILES and not PUB.exists() else ""

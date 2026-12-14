@@ -18,7 +18,6 @@ def calls_file(ticker: str) -> dict:
     return data.load(f"v1/calls/{ticker}") or {}
 
 
-@st.cache_data(max_entries=256, ttl=300, show_spinner=False)
 def periods(ticker: str) -> dict:
     """Year and quarter choices and the defaults."""
     return calls_file(ticker).get("periods")
@@ -236,7 +235,9 @@ if c:
 
     ui.page_title("Earnings calls", " · ".join(x for x in ("Earnings call transcript", label, company.call_day(date)) if x) if doc else "Earnings call transcript", c["name"])
     st.html(f'<div class="dk-filters as-filters" role="group" aria-label="Pick a call">{pills}</div>')
-    if problem:
+    if not p and data.preparing(f"v1/calls/{t}"):
+        st.html(data.PREPARING_NOTE)
+    elif problem:
         st.html(f'<p class="dx-note" role="alert">The transcript could not be loaded: {escape(problem)}</p>')
     elif p and not years:
         st.html(f'<p class="dk-empty"><b>No earnings call transcripts</b>There are no transcripts for {escape(c["name"])}.</p>')

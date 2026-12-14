@@ -39,7 +39,7 @@ def statement_card(c, anchor, title, shown, picks, views=None, derive=None, note
 
     with ui.card(title, key=f"bipcard-{anchor}", sub=sub, note=note, download=excel, anchor=anchor, fold=True, open=open_):
         if not s["columns"]:
-            st.html(f'<p class="dx-note">{"No " + title.lower() + " in the data" if c["loaded"] else "Could not be loaded"}</p>')
+            st.html(f'<p class="dx-note">{"No " + title.lower() + " in the data" if c["loaded"] else "—" if c["preparing"] else "Could not be loaded"}</p>')
             return
         lines = [[r["label"], *map(company.tidy, r["cells"])] for r in rows + s["more"]]
         fold = {"after": len(rows), "show": f"Show all {len(rows) + len(s['more'])} rows", "hide": "Show fewer rows"} if s["more"] else None

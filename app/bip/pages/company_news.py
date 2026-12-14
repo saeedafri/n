@@ -131,7 +131,9 @@ if c:
     with ui.grid():
         left, right = st.columns([8, 4])
         with left, ui.card(f"{c['name']} news", key="bipcard-n-list", sub=count, download=csv):
-            if problem and not doc:
+            if not doc and data.preparing(f"v1/news/{t}"):
+                st.html(data.PREPARING_NOTE)
+            elif problem and not doc:
                 st.html(f'<p class="dx-note" role="alert">News could not be loaded: {escape(problem)}</p>')
             elif not items:
                 st.html(f'<p class="dk-empty"><b>No articles tagged {escape(t)}</b>Try a longer date range or fewer filters</p>')

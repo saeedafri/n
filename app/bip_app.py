@@ -26,7 +26,8 @@ st.set_page_config(   # no page_title: it would replace every st.Page's title
 )
 app_startup.setup_ssl()
 
-from bip import ui
+from bip import store, ui
+store.open_connections()   # once per process, in the background: the first page's DB connections
 from core.auth_manager import get_auth_manager, require_auth
 
 pages = [st.Page(ui.page_file(route), title=" · ".join(x for x in (title, "BIP", "Coresight Research") if x), url_path=ui.url_path(route) or "index",
@@ -47,8 +48,16 @@ get_auth_manager().is_authenticated()
 app_startup.start_background_work(bool(st.session_state.get("authenticated") and st.session_state.get("auth_data")))
 auth = require_auth(page=current.url_path or "home") or {}
 
+store.take_waiting()
 ui.shell(current, pages, auth)
 current.run()
+waiting = store.take_waiting()   # company data the builder process has not saved yet: rerun when it lands
+if waiting:
+    @st.fragment(run_every=3)
+    def fill_when_built():
+        if any(landed() for landed in waiting.values()):
+            st.rerun()
+    fill_when_built()
 ui.footer()
 
 from core.perf_panel import render_perf_panel_if_requested

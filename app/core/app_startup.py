@@ -500,3 +500,13 @@ def start_background_work(auth_ready_for_bg: bool) -> None:
             start_segment_cache_auto_refresh()
         except Exception:
             pass
+
+    # BIP COMPANY BUILDER (bip/bulk): one low-priority process per container builds every company's BIP views
+    # (the web process only reads them). BIP_BUILD=0: off.
+    if os.environ.get("APP_BIP_BULK_STARTED") != "1":
+        os.environ["APP_BIP_BULK_STARTED"] = "1"
+        try:
+            from bip import bulk as _bip_bulk
+            _bip_bulk.start_process()
+        except Exception:
+            log_exception("ERROR starting the BIP company builder")

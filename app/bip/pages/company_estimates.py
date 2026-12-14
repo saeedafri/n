@@ -106,7 +106,7 @@ if c:
     ui.page_title("Estimates", "Wall Street consensus estimates · " + (
         f"fiscal years end {fiscal}, so {company.fiscal_year(this_year)} ends {company.day(this_year['end'])}"
         if fiscal and this_year and this_year["end"] else "fiscal years are named by the year they end"), entity_name=c["name"])
-    if annual_view is None or quarterly_view is None:
+    if (annual_view is None or quarterly_view is None) and not c["preparing"]:
         st.html('<p class="dx-note" role="alert">The consensus estimates could not be loaded. Reload the page to try again.</p>')
 
     with ui.grid():

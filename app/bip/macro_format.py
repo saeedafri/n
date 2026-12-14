@@ -11,6 +11,8 @@ import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+PREPARING = "Preparing data…"   # a macro answer the builder process has not written yet (the page reruns when it lands)
+
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 MINUS = "−"

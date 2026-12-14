@@ -281,8 +281,10 @@ def frame():
         return None
     c = {"ticker": ticker, "period": "quarterly" if ui.query("period") == "quarterly" else "annual",
          "range": ui.query("range") if ui.query("range") in ("3", "10", "all") else "5",
-         "name": title["name"], "title": title, "loaded": bool(loaded)}
-    if not loaded:
+         "name": title["name"], "title": title, "loaded": bool(loaded), "preparing": data.preparing(f"v1/md/{ticker}/header")}
+    if c["preparing"]:                                # not built yet: "—" everywhere, the page reruns when it lands
+        st.html(data.PREPARING_NOTE)
+    elif not loaded:
         st.html(f'<p class="dx-note" role="alert">{escape(c["name"])}’s data could not be loaded: company data not available</p>')
     return c
 

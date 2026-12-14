@@ -79,7 +79,7 @@ def macro_card(anchor: str, title: str, page: str, adj: str, figure=None, period
 
 
 def cards(answer: dict | None, adj: str, change: str, span: str) -> None:
-    error = answer is None
+    error = answer is None and not data.preparing()
     c = (answer or {}).get("cards", {})
     retail, inflation, imports, income = (c.get(k) for k in ("retail_sales", "retail_inflation", "goods_imports", "personal_income"))
     second = "1m" if change == "1y" else "1y"
@@ -173,7 +173,7 @@ def release_calendar(answer: dict | None) -> None:
     with ui.card("Release calendar", key="bipcard-m-cal", anchor="m-cal", sub="Next and recent releases for every series",
                  note="Times are Eastern", download=download, fold=True):
         if not calendar:
-            st.html('<p class="dx-note">Could not load the release calendar. Reload the page to try again</p>')
+            st.html('<p class="dx-note">—</p>' if data.preparing() else '<p class="dx-note">Could not load the release calendar. Reload the page to try again</p>')
             return
         rows = [{"group": "Next"}, *map(cells, first_of_each(calendar["upcoming"], 4)), {"group": "Recent"}, *map(cells, first_of_each(calendar["recent"], 3))]
         ui.data_table("Release calendar", ["Series", ("Period", False), ("Release", False), ("Source", False)], rows)
@@ -187,6 +187,8 @@ latest = max((card["released"]["at"][:10] if card.get("released") else "" for ca
 ui.page_title("Overview", f"The US retail economy{f' · latest releases through {release_time(latest, year=True)}' if latest else ''}",
               entity_name="United States",
               actions=ui.range_pill_markup("Change", CHANGES, "change", "1m", "pv-pagepill") + ui.segmented_markup("Range", SPANS, "span", "1y"))
+if answer is None and data.preparing():
+    st.html(data.PREPARING_NOTE)
 with ui.grid():
     cards(answer, adj, change, span)
     release_calendar(answer)

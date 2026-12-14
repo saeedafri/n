@@ -8,9 +8,11 @@ turned into the view's cell text by BIP's own TableText. Bases come from BIP's p
 same captured renders. Excel files are built on click by the page's own builder. Additional Data is built from the
 database rows only (one bulk query); a visitor of a company with no rows starts the page's live SEC lookup.
 
-Everything lives in ONE SQLite file (`part`: name → zlib(JSON)). The builder thread builds every company once
-(BIP_BUILD_CONNECTIONS at a time), then every minute rebuilds the tabs whose source tables were written (quiet 5 min).
-A company not built yet is built on its first visit.
+Everything lives in ONE SQLite file (`part`: name → zlib(JSON)). Wave 8: the builder is a separate process
+(bip/bulk: every company from tables read once, the group modules reuse this file's render/base code); the web
+process only reads here. A company not built yet answers None (the page shows "—") and asks the builder to put it
+first; the page fills when it lands (store.wait_for). Additional Data with the live SEC lookup on a user's first open
+runs in the builder too (bulk.want(t, "sec")).
 """
 from __future__ import annotations
 
@@ -43,32 +45,6 @@ BASE_TABS = ("income_statement", "balance_sheet", "cash_flow", "ratios", "key_st
 TITLES = {"company_profile": "Company_Profile", "key_stats": "Key_Stats", "income_statement": "Income_Statement",
           "balance_sheet": "Balance_Sheet", "cash_flow": "Cash_Flow", "ratios": "Ratios", "segment_data": "Segment_Data",
           "ratings": "Ratings"}
-# what each tab reads (BIP engine.py DEPS); a write to one of these rebuilds the tab
-DEPS = {
-    "header": ("coreiq_companies", "coreiq_av_company_overview", "coreiq_yf_company_overview"),
-    "company_profile": ("coreiq_companies", "coreiq_av_company_overview", "coreiq_yf_company_overview",
-                        "coreiq_executives_compensation", "coreiq_av_time_series_daily", "coreiq_yf_time_series_daily",
-                        "coreiq_av_shares_outstanding"),
-    "key_stats": ("coreiq_av_financials_income_statement", "coreiq_yf_financials_income_statement",
-                  "coreiq_av_financials_balance_sheet", "coreiq_yf_financials_balance_sheet", "coreiq_av_time_series_daily",
-                  "coreiq_yf_time_series_daily", "coreiq_av_shares_outstanding", "coreiq_yf_shares_outstanding",
-                  "coreiq_av_financials_earnings_estimates", "coreiq_yf_financials_earnings_estimates",
-                  "coreiq_model_forecasts", "coreiq_model_forecasts_quarterly"),
-    "income_statement": ("coreiq_av_financials_income_statement", "coreiq_yf_financials_income_statement"),
-    "balance_sheet": ("coreiq_av_financials_balance_sheet", "coreiq_yf_financials_balance_sheet"),
-    "cash_flow": ("coreiq_av_financials_cash_flow", "coreiq_yf_financials_cash_flow"),
-    "ratios": ("coreiq_av_financials_income_statement", "coreiq_av_financials_balance_sheet", "coreiq_av_financials_cash_flow",
-               "coreiq_av_time_series_daily", "coreiq_av_shares_outstanding", "coreiq_av_company_overview"),
-    "estimates": ("coreiq_av_financials_earnings_estimates", "coreiq_yf_financials_earnings_estimates"),
-    "forecasting": ("coreiq_model_forecasts", "coreiq_model_forecasts_quarterly", "coreiq_av_financials_income_statement"),
-    "segment_data": ("coreiq_filing_metrics_v5", "coreiq_companies"),
-    "ratings": ("coreiq_filing_metrics_v5",),
-}
-QUIET_S = 300                                        # a written table must stay quiet this long before a rebuild
-WORKERS = int(os.environ.get("BIP_BUILD_CONNECTIONS", "2"))   # measured: 2 workers +48 MB peak, 4 workers +296 MB
-BATCH = WORKERS * 4                                  # companies between two clears of MIP's in-memory caches
-PRIORITY = ("M,WMT,TGT,COST,AMZN,HD,LOW,BBY,KSS,JWN,GAP,TJX,ROST,BURL,DG,DLTR,KR,ULTA,LULU,NKE,DKS,BJ,ANF,AEO,"
-            "URBN,WSM,RH,BBWI,VSCO,FL,SFM,ACI,CVS,WBA,EBAY,ETSY,W,CHWY,ORLY,AZO").split(",")
 # per-ticker inputs of the page's tab branches (render_page's own locals); filled per render
 FREE = ("selected_ticker", "start_date", "end_date", "conversion_rate", "reported_currency", "sort_ascending",
         "historical_rate_map", "units_scale", "units_label", "company", "_period_type_eff_title", "_period_type_db",
@@ -77,25 +53,6 @@ FREE = ("selected_ticker", "start_date", "end_date", "conversion_rate", "reporte
 SHARED_CACHES = {"get_companies_map", "get_companies", "get_to_currencies", "get_all_sources"}   # not per company: kept
 
 legacy.refuse_writes()                               # the builder only reads the database
-QUERIES = threading.local()                          # .n: SQL statements this thread ran (MIP's own pool threads not counted)
-PASS = {"n": 0, "s": 0.0, "queries": 0, "failed": 0}  # the current first-pass/refresh totals, logged when it ends
-
-
-def count_queries() -> None:
-    import pymysql.cursors as cursors
-    if getattr(cursors.Cursor.execute, "bip_counted", False):
-        return
-    real = cursors.Cursor.execute
-
-    def execute(self, query, args=None):
-        QUERIES.n = getattr(QUERIES, "n", 0) + 1
-        return real(self, query, args)
-    execute.bip_counted = execute.bip_read_only = True
-    cursors.Cursor.execute = execute
-
-
-count_queries()
-
 
 # ── the page's st calls, captured per thread ────────────────────────────────────────────────────────────────────────
 LOCAL = threading.local()
@@ -508,7 +465,9 @@ def db() -> sqlite3.Connection:
     if conn is None:
         LIVE_DIR.mkdir(parents=True, exist_ok=True)
         if LIVE != SNAPSHOT and not LIVE.exists() and SNAPSHOT.exists():
-            shutil.copyfile(SNAPSHOT, LIVE)
+            tmp = LIVE.with_name(f"{LIVE.name}.{os.getpid()}.tmp")   # builder and web may both restore: atomic
+            shutil.copyfile(SNAPSHOT, tmp)
+            os.replace(tmp, LIVE)
         conn = CONN.db = sqlite3.connect(LIVE, timeout=30, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("CREATE TABLE IF NOT EXISTS part (name TEXT PRIMARY KEY, ticker TEXT, built REAL, doc BLOB)")
@@ -554,10 +513,15 @@ TICKER_LOCKS_LOCK = threading.Lock()
 
 
 def read(name: str):
+    conn = db()
+    version = conn.execute("PRAGMA data_version").fetchone()[0]   # moves when the builder process commits
+    if version != getattr(CONN, "version", version):
+        CACHE.clear()
+    CONN.version = version
     if name in CACHE:
         CACHE.move_to_end(name)
         return CACHE[name]
-    row = db().execute("SELECT doc FROM part WHERE name = ?", (name,)).fetchone()
+    row = conn.execute("SELECT doc FROM part WHERE name = ?", (name,)).fetchone()
     doc = MISSING if row is None else json.loads(zlib.decompress(row[0]))
     if doc is not MISSING:
         CACHE[name] = doc
@@ -575,50 +539,37 @@ def known(t: str) -> bool:
     return any(c["t"] == t for c in companies())
 
 
-def build_now(t: str) -> None:
-    """Build one company in this thread, once at a time per company. A visitor's build is built like the builder's
-    (database rows only for Additional Data: `view` then starts the live SEC lookup) and clears the caches it filled."""
-    with TICKER_LOCKS_LOCK:
-        lock = TICKER_LOCKS.setdefault(t, threading.Lock())
-    visitor = not store.building()
-    with lock:
-        if meta(f"built:{t}") == VERSION:
-            return
-        store.BUILDING.on = True
-        try:
-            save(t, build_parts(t))
-        finally:
-            store.BUILDING.on = not visitor
-            if visitor:
-                clear_caches()
-
-
 def view(name: str):
-    """A Company view, base or header by name ("v1/md/TGT/key_stats.annual"); a company not built yet is built now."""
+    """A Company view, base or header by name ("v1/md/TGT/key_stats.annual"), from the store only. A company not built
+    yet: None now, the builder is asked to do it first, and the page reruns when it lands."""
+    from bip import bulk
     m = re.match(r"v1/md/([^/]+)/(.+)$", name)
     if not m:
         return None
     t = m[1]
     doc = read(name)
-    if doc is MISSING and meta(f"built:{t}") != VERSION and known(t):
-        try:
-            build_now(t)
-        except Exception:                             # no database: the page says the data could not be loaded
-            log.exception("bip build %s on visit failed", t)
-        doc = read(name)
+    if doc is MISSING and meta(f"built:{t}") != VERSION and known(t) and not store.building():
+        bulk.want(t)
+        store.wait_for(name, lambda: meta(f"built:{t}") == VERSION)
     if doc is MISSING or doc is None:
         return None
     if doc.get("segments_on_visit") and not store.building():
         from data import segment_store
-        if segment_store.get(t) is not None:          # MIP's own build (with SEC) landed, as for the old page
-            save(t, build_parts(t, tabs=("segment_data", "ratings")))
-            doc = read(name)
-            doc = None if doc is MISSING else doc
-    if doc and m[2] == "ratings.na" and not doc.get("sec") and not store.building() and t not in SEC_TRIED:
-        live_ratings(t)                               # the visitor waits for the complete view, as on the old page
-        doc = read(name)
-        doc = None if doc is MISSING else doc
+        segment_store.get(t)                          # queues MIP's own build (with SEC), as the old page; its store
+                                                      # file changing makes the builder recompute the company
     return doc
+
+
+def sec_on_open(t: str) -> None:
+    """Additional Data's first open of a company (only that page): the old page's live SEC (+ sqft) lookup, run by the
+    builder process; the page reruns when it is done. Company Profile and Forecasting read the ratings view as stored."""
+    doc = read(f"v1/md/{t}/ratings.na")
+    if doc is MISSING or not doc or doc.get("sec") or t in SEC_TRIED:
+        return
+    from bip import bulk
+    SEC_TRIED.add(t)
+    bulk.want(t, "sec")
+    store.wait_for(f"v1/md/{t}/ratings.na", lambda: bool(meta(f"sec_done:{t}")))   # set by the builder, also when it failed
 
 
 def excel_file(name: str):
@@ -708,31 +659,7 @@ def gate_sec() -> None:
     segment_store.get = quiet_get
     for name in ("preload_edgartools_ratings", "preload_store_totals"):
         setattr(r, name, gated(getattr(r, name), lambda: None))
-    rows = R._fetch_all_rows
-
-    def bulk_rows(ticker):
-        if ticker in SEC_OFF and BULK.get("ratings") is not None:
-            return BULK["ratings"].get(ticker, [])
-        return rows(ticker)
-    bulk_rows.clear = rows.clear
-    R._fetch_all_rows = staticmethod(bulk_rows)
     R.bip_gated = True
-
-
-BULK: dict = {}
-
-
-def load_bulk() -> None:
-    """Every company's credit_rating / store_count rows in one query (the page's own SELECT without its ticker filter)."""
-    from core.database import db_manager
-    from data.repository import RatingsDataRepository as R
-    sql = R._ALL_ROWS_QUERY.replace("WHERE ticker = :ticker\n          AND", "WHERE")
-    if sql == R._ALL_ROWS_QUERY:
-        raise RuntimeError("ratings rows query changed: bulk load needs its WHERE clause")
-    by_ticker: dict = {}
-    for row in db_manager.execute_query_readonly(sql.replace("ORDER BY source ASC", "ORDER BY ticker, source ASC")):
-        by_ticker.setdefault(row["ticker"], []).append(row)
-    BULK["ratings"] = by_ticker
 
 
 def clear_caches() -> None:
@@ -750,96 +677,4 @@ def clear_caches() -> None:
                 fn.clear()
 
 
-# ── the builder ─────────────────────────────────────────────────────────────────────────────────────────────────────
-def build_one(t: str, tabs=None) -> None:
-    """Build (or with `tabs`, rebuild those tabs of) one company in a builder thread; one line in the app's server log
-    (the Logs page): ticker, seconds, SQL statements of this thread."""
-    from utils.server_logger import log_timing
-    store.BUILDING.on = True
-    QUERIES.n, started, ok = 0, time.perf_counter(), True
-    try:
-        if tabs is None:
-            build_now(t)
-        elif docs := build_parts(t, tabs=tabs):
-            save(t, docs)
-    except Exception:
-        ok = False
-        log.exception("bip build %s failed", t)
-    took = time.perf_counter() - started
-    PASS.update(n=PASS["n"] + 1, s=PASS["s"] + took, queries=PASS["queries"] + QUERIES.n, failed=PASS["failed"] + (not ok))
-    log_timing("BIP_COMPANY_BUILD", took * 1000, f"ticker={t} queries={QUERIES.n} tabs={'all' if tabs is None else ','.join(sorted(tabs))}"
-               f"{'' if ok else ' FAILED'}")
-
-
-def log_pass(kind: str, started: float) -> None:
-    from utils.server_logger import log_timing
-    log_timing("BIP_COMPANY_PASS", (time.perf_counter() - started) * 1000,
-               f"kind={kind} companies={PASS['n']} failed={PASS['failed']} queries={PASS['queries']} "
-               f"company_s_sum={PASS['s']:.1f} workers={WORKERS}")
-    PASS.update(n=0, s=0.0, queries=0, failed=0)
-
-
-def warm() -> bool:
-    """One slice per call (the store calls again while this returns True, other kinds' slices in between): first the
-    page code a first visit would otherwise load (market_data, earnings_calls), then BATCH companies not built yet
-    (priority list first) with MIP's caches cleared after it; once every company is built, the tabs whose tables moved.
-    A visitor of a company not built yet does not wait for this queue: `view` builds it in the visitor's thread."""
-    gate_sec()
-    if not PAGE:
-        page()
-        company.page_code("earnings_calls")
-    if not meta("times"):                             # before the first pass: writes during it are seen by the next
-        set_meta("times", json.dumps(store.update_times({t for deps in DEPS.values() for t in deps})))
-        QUIET.clear()
-    tickers = [c["t"] for c in companies()]
-    order = [t for t in PRIORITY if t in tickers] + [t for t in tickers if t not in PRIORITY]
-    todo = [t for t in order if meta(f"built:{t}") != VERSION]
-    if todo:
-        PASS.setdefault("started", time.perf_counter())
-        if "ratings" not in BULK:
-            load_bulk()
-        with ThreadPoolExecutor(WORKERS, thread_name_prefix="bip-build") as pool:
-            list(pool.map(build_one, todo[:BATCH]))
-        clear_caches()                                # between batches: no worker is mid-company
-        if len(todo) > BATCH:
-            if len(todo) // BATCH % 8 == 0:           # every 8 batches: a restart keeps what is built
-                snapshot()
-            return True
-        BULK.clear()
-        snapshot()
-        log_pass("first", PASS.pop("started"))
-    refresh()
-    return False
-
-
-QUIET: dict = {}                                     # the last table times seen and since when they hold
-
-
-def refresh() -> None:
-    """Rebuild the tabs whose source tables were written, once the tables have been quiet QUIET_S."""
-    seen = json.loads(meta("times") or "{}")
-    now = store.update_times(seen)
-    moved = {t for t, u in now.items() if u != seen.get(t)}
-    if QUIET.get("times") != now:
-        QUIET.update(times=now, since=time.time())
-    if not moved or time.time() - QUIET["since"] < QUIET_S:
-        return
-    tabs = {tab for tab, deps in DEPS.items() if moved & set(deps)}
-    tickers = [c["t"] for c in companies()]
-    log.info("bip company refresh: %s moved, rebuilding %s for %d companies", sorted(moved), sorted(tabs), len(tickers))
-
-    started = time.perf_counter()
-    with_sec = {t for t in tickers if meta(f"sec:{t}")} if "ratings" in tabs else set()
-    with ThreadPoolExecutor(WORKERS, thread_name_prefix="bip-build") as pool:
-        for at in range(0, len(tickers), BATCH):
-            list(pool.map(lambda t: build_one(t, tabs - {"ratings"} if t in with_sec else tabs), tickers[at:at + BATCH]))
-            clear_caches()
-    for t in sorted(with_sec):                        # their Additional Data keeps SEC's rows: one at a time
-        with SEC_ONE:
-            look_up(t)
-    log_pass("refresh " + ",".join(sorted(moved)), started)
-    set_meta("times", json.dumps(now))
-    snapshot()
-
-
-store.provider(r"v1/md/", view, warm, excel_file)
+store.provider(r"v1/md/", view, None, excel_file)

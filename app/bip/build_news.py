@@ -9,7 +9,9 @@ Files: gzipped JSON under store.DATA_DIR. The builder thread writes every listed
 (BIP_BUILD_CONNECTIONS reads at a time, default 4), then only companies whose rows moved (news: MAX(id) of both
 tables, every 5 min; calls: transcript count and newest quarter per company, every 15 min) or whose file is a day old.
 A pass runs SLICE companies per warm call (store round robin), so the other builders are never stuck behind it.
-A company with no file yet is built on its first visit.
+The builder thread runs in the builder process (bip/bulk); the web process only reads the files. A company with no
+file yet: the page gets None now, the builder process is asked to build it next (`bulk.want`), and the page reruns
+when the file lands.
 """
 from __future__ import annotations
 
@@ -293,7 +295,7 @@ def stale(path) -> bool:
 def build_all(tickers: list[str], build) -> int:
     """build(t) for each ticker, CONNECTIONS at a time (one pooled read connection each); returns how many failed."""
     def one(t):
-        store.BUILDING.on = True
+        store.BUILDING.on = store.DIRECT.on = True
         try:
             build(t)
             return 0
@@ -304,19 +306,25 @@ def build_all(tickers: list[str], build) -> int:
         return sum(pool.map(one, tickers))
 
 
+def build_now(kind: str, ticker: str) -> None:
+    """One company's news or calls file, now (builder process: a visitor asked for it)."""
+    if kind == "news":
+        write(NEWS_DIR / f"{ticker}.json.gz", company_news(ticker))
+    else:
+        from data.repository import EarningsCallRepository as R
+        context = ({ticker: R.get_years_and_quarters(ticker)}, transcript_companies())
+        write(CALLS_DIR / f"{ticker}.json.gz", company_calls(ticker, context))
+
+
 def view(name: str):
-    """v1/news/<T> or v1/calls/<T>: the stored file, else (a listed company) built now and stored."""
+    """v1/news/<T> or v1/calls/<T>: the stored file, else (a listed company) None now and the builder process builds it."""
     kind, ticker = name.split("/")[1:3]
-    folder = NEWS_DIR if kind == "news" else CALLS_DIR
-    doc = stored(folder / f"{ticker}.json.gz")
+    path = (NEWS_DIR if kind == "news" else CALLS_DIR) / f"{ticker}.json.gz"
+    doc = stored(path)
     if doc is None and TICKER.fullmatch(ticker) and ticker in listed():
-        if kind == "news":
-            write(folder / f"{ticker}.json.gz", company_news(ticker))
-        else:
-            from data.repository import EarningsCallRepository as R
-            context = ({ticker: R.get_years_and_quarters(ticker)}, transcript_companies())
-            write(folder / f"{ticker}.json.gz", company_calls(ticker, context))
-        doc = stored(folder / f"{ticker}.json.gz")
+        from bip import bulk
+        bulk.want(ticker, kind)
+        store.wait_for(name, path.exists)
     return doc
 
 

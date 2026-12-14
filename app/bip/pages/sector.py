@@ -402,7 +402,9 @@ ui.page_title("Sector overview", "" if unknown else f"{basis[0].upper()}{basis[1
               entity_name=sector,
               actions="" if unknown else ui.segmented_markup("Period", {"annual": "Annual", "quarterly": "Quarterly"}, "period", "annual"))
 
-if unknown or not shown:
+if not shown and data.preparing():
+    st.html(data.PREPARING_NOTE)
+elif unknown or not shown:
     reason = (f"There is no sector named “{sector}”. Choose one from Viewing in the sidebar." if unknown or file is None
               else "The sector file names another sector.")
     st.html(f'<div class="dk-empty"><b>This sector could not be loaded</b>{escape(reason)}</div>')

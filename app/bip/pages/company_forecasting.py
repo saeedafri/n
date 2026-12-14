@@ -123,7 +123,7 @@ if c:
         lead = f"{'fiscal years named by the year they end' if period == 'annual' else 'quarters'}, {len(f['columns'])} ahead"
     ui.page_title("Forecasting", ui.Html(f"Coresight revenue forecast · {escape(lead)}"
                                          + (f' · <span class="dk-badge">{escape(badge)}</span>' if badge else "")), entity_name=c["name"])
-    if forecast_view is None:
+    if forecast_view is None and not c["preparing"]:
         st.html('<p class="dx-note" role="alert">The Coresight forecast could not be loaded. Reload the page to try again.</p>')
 
     with ui.grid():

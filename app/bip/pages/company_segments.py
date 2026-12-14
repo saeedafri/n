@@ -52,7 +52,7 @@ if c:
     basis = "Annual" if c["period"] == "annual" else "Quarterly"
 
     ui.page_title("Segments", f"Fiscal year ends {fiscal}" if fiscal else "Revenue by segment as the company reports it", entity_name=c["name"])
-    if view is None:
+    if view is None and not c["preparing"]:
         st.html('<p class="dx-note" role="alert">The segment figures could not be loaded. Reload the page to try again.</p>')
     with ui.grid():
         if tables:

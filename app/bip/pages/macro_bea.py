@@ -10,7 +10,7 @@ from html import escape
 import streamlit as st
 
 from bip import data, ui
-from bip.macro_format import grouped, js_text, month_name, release_parts, sentence, signed
+from bip.macro_format import PREPARING, grouped, js_text, month_name, release_parts, sentence, signed
 from bip.macro_series import live_answer, series_chart
 
 FREQ_NAMES = {"M": "Monthly", "Q": "Quarterly", "A": "Annual"}
@@ -119,7 +119,7 @@ with ui.grid():
     with ui.card(title or "Table", key="bipcard-c-tab", anchor="c-tab", action=frequency, download=download,
                  note="NIPA tables are seasonally adjusted only, so the Adjustment filter does not apply" if adj == "nsa" else ""):
         if not answer:
-            st.html(f'<p class="a2-prose" role="alert">This table could not be loaded: {escape(error)}</p>')
+            st.html('<p class="dx-note" role="status">Preparing data…</p>' if error == PREPARING else f'<p class="a2-prose" role="alert">This table could not be loaded: {escape(error)}</p>')
         elif top:
             head = ('<th scope="col" class="num a2-rankh">Line</th><th scope="col">Item</th>'
                     + "".join(f'<th scope="col" class="num">{period_label(p, f)}</th>' for p in periods)

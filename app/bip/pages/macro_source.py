@@ -8,7 +8,7 @@ from html import escape
 import streamlit as st
 
 from bip import data, ui
-from bip.macro_format import fixed, grouped, js_text, month_name, release_parts, sentence, signed
+from bip.macro_format import PREPARING, fixed, grouped, js_text, month_name, release_parts, sentence, signed
 from bip.macro_series import live_answer
 
 DEFAULT = "census:MARTS"
@@ -83,7 +83,7 @@ if census:
 st.html(f'<div class="dk-filters as-filters" role="group" aria-label="Pick a source, a dataset and a sector">{pills}</div>')
 with ui.grid():
     if not answer:
-        st.html(f'<p class="a2-prose" role="alert">The source data could not be loaded: {escape(error)}</p>')
+        st.html('<p class="dx-note" role="status">Preparing data…</p>' if error == PREPARING else f'<p class="a2-prose" role="alert">The source data could not be loaded: {escape(error)}</p>')
 
     def datasets_csv() -> bytes:
         names = {s["key"]: s["name"] for s in answer["sources"]}

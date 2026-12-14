@@ -53,7 +53,7 @@ ui.page_title("Market size forecasting",
               entity_name="United States")
 with ui.grid():
     if not market:
-        st.html('<p class="a2-prose" role="alert">The market size could not be loaded: no published file</p>')
+        st.html(data.PREPARING_NOTE if data.preparing() else '<p class="a2-prose" role="alert">The market size could not be loaded: no published file</p>')
 
     yoy = latest and latest["total_yoy_pct"]
     ui.metric_strip("Headline numbers", [

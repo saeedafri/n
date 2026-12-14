@@ -8,7 +8,10 @@ market-data database held in memory and kept on disk (store.DATA_DIR/<kind>.v1.p
   v1/companies            MIP's company list, trimmed to the viewer's scope (core/company_scope)
   v1/footer               the app's footer, drawn once per process
 
-The builder thread (warm) re-reads only what moved: macro by its loaders' last_loaded_at and calendar checksums (one
+The builder process (bip/bulk, store.start) runs `warm` and writes the disk copies; the web process never reads the
+database for these bulk reads: it loads each copy in a background thread when it appears or changes (`from_builder`)
+and answers None ("—"; the page reruns when the copy lands) until then. A macro view the builder's memo lacks is still
+read on the call. The warm re-reads only what moved: macro by its loaders' last_loaded_at and calendar checksums (one
 small query a minute, on one kept connection), the others by the tables' update time. Nothing is prebuilt per view, so
 nothing is rebuilt daily, no release status is stored (it is worked out on each call), and no unused or duplicate view
 (source .nsa, calendar.all, md.css, old calendar years, series .nsa copies) exists. Report: docs/bip/wave7-macro.md.
@@ -18,6 +21,7 @@ from __future__ import annotations
 import bisect
 import gzip
 import math
+import os
 import pickle
 import re
 import sys
@@ -32,6 +36,7 @@ from pathlib import Path
 from types import FunctionType
 
 from bip import store
+from bip.macro_format import PREPARING
 
 VENDOR = Path(__file__).parent / "vendor"
 if str(VENDOR) not in sys.path:
@@ -43,6 +48,7 @@ LOCKS = {kind: threading.Lock() for kind in ("macro", "sector", "fx", "earnings"
 SLOW_MIN_S = 3600   # ponytail: sector/fx/earnings re-read at most hourly after their tables move (a load moves them hundreds of times)
 ANSWER_KEYS = {"overview"}            # memo entries that hold the time of the call (release cards): never kept
 FORMAT = 1                            # of the disk copies: a change of their shape here bumps it (older copies are ignored)
+LOADED: dict = {}                     # web process: kind -> mtime of the disk copy held
 
 
 def disk(kind: str) -> Path:
@@ -62,12 +68,45 @@ def from_disk(kind: str):
         return None
 
 
+def web() -> bool:
+    return os.environ.get("BIP_BULK_PROCESS") != "1"
+
+
+def from_builder(kind: str):
+    """Web process: the builder's disk copy of a kind, None until it wrote one. A new or changed copy is loaded in a
+    background thread (the call never waits on it); the old one is served meanwhile."""
+    try:
+        mtime = disk(kind).stat().st_mtime
+    except FileNotFoundError:
+        return HELD.get(kind)
+    if mtime != LOADED.get(kind) and LOCKS[kind].acquire(blocking=False):
+        def load():
+            try:
+                bulk = from_disk(kind)
+                if bulk is not None:
+                    HELD[kind], LOADED[kind] = bulk, mtime
+            finally:
+                LOCKS[kind].release()
+        threading.Thread(target=load, name=f"bip-load-{kind}", daemon=True).start()
+    return HELD.get(kind)
+
+
+def ready(name: str, kind: str):
+    """The held copy of a kind for view `name`; None (and the page reruns when it lands) while the builder has none."""
+    bulk = held(kind)
+    if bulk is None:
+        store.wait_for(name, lambda: held(kind) is not None)
+    return bulk
+
+
 def today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
 # ── macro: one memo of BIP's table reads; every view is answered against it on the call ──────────────────────────────
-def macro_bulk() -> dict:
+def macro_bulk() -> dict | None:
+    if web():
+        return from_builder("macro")
     if "macro" not in HELD:
         with LOCKS["macro"]:
             HELD.setdefault("macro", from_disk("macro") or {"stamp": {}, "memo": {}})
@@ -108,7 +147,10 @@ def macro_answer(name: str):
 
 def macro_view(name: str) -> tuple[dict | None, str]:
     """(answer, "") or (None, why) for v1/macro/<name>: "overview.sa", "series/inflation.nsa.all_retail", ..."""
-    refused = macro_bulk()["memo"].get(("refused", name))
+    bulk = ready(f"v1/macro/{name}", "macro")
+    if bulk is None:
+        return None, PREPARING
+    refused = bulk["memo"].get(("refused", name))
     if refused:
         return None, refused
     try:
@@ -301,8 +343,10 @@ def read_now(kind: str) -> dict:
     return bulk
 
 
-def held(kind: str) -> dict:
-    """The bulk read of a kind: memory, else its disk copy, else read now (only a first start on an empty disk waits)."""
+def held(kind: str) -> dict | None:
+    """The bulk read of a kind. Builder: memory, else its disk copy, else read now. Web: from_builder (None until then)."""
+    if web():
+        return from_builder(kind)
     if kind not in HELD:
         with LOCKS[kind]:
             if kind not in HELD:
@@ -328,7 +372,9 @@ def warm() -> None:
 
 # ── the views ────────────────────────────────────────────────────────────────────────────────────────────────────
 def sector_view(name: str):
-    bulk = held("sector")
+    bulk = ready(name, "sector")
+    if bulk is None:
+        return None
     if name == "v1/sectors":
         return {"sectors": bulk["sectors"]}
     found = re.fullmatch(r"v1/sector/([a-z0-9-]+)\.(annual|quarterly)", name)
@@ -363,16 +409,20 @@ class Rates(Mapping):
         return len(self.days)
 
 
-def fx_view(name: str) -> dict:
+def fx_view(name: str) -> dict | None:
     """v1/fx/<FROM>: {"from", "spot": {to: latest close (1.0 when none)}, "hist": {to: Rates}} (publisher/base.build_fx)."""
     frm = name.rsplit("/", 1)[-1]
-    mine = {to: pair for (f, to), pair in held("fx")["pairs"].items() if f == frm and to != frm}
+    bulk = ready(name, "fx")
+    if bulk is None:
+        return None
+    mine = {to: pair for (f, to), pair in bulk["pairs"].items() if f == frm and to != frm}
     spot = {to: closes[-1] if closes[-1] and not math.isnan(closes[-1]) else 1.0 for to, (_, closes) in mine.items()}
     return {"from": frm, "spot": {frm: 1.0, **spot}, "hist": {to: Rates(*pair) for to, pair in mine.items()}}
 
 
-def earnings_view(name: str) -> list:
-    return earnings_year(int(name.rsplit("/", 1)[-1]), held("earnings")["at"])
+def earnings_view(name: str) -> list | None:
+    bulk = ready(name, "earnings")
+    return None if bulk is None else earnings_year(int(name.rsplit("/", 1)[-1]), bulk["at"])
 
 
 COMPANIES = {"at": 0.0, "rows": []}
@@ -421,4 +471,13 @@ if __name__ == "__main__":
     assert deps(("source-series", "census", "MARTS", "sa", 100)) == ("census:MARTS",) and deps(("bea", "T20600", "M", 13)) == ("bea:",)
     assert deps(("overview", "sa")) == ("",) and deps("income") == ("bea:",)
     assert iso_day("2026-03-04T00:00:00") == "2026-03-04" and iso_day(datetime(2026, 3, 4, 5)) == "2026-03-04" and iso_day("x") is None
+    import tempfile
+    store.DATA_DIR = Path(tempfile.mkdtemp())        # web side: None until the builder's copy exists, then loaded off-call
+    assert web() and from_builder("fx") is None
+    save("fx", {"pairs": {}})
+    for _ in range(100):
+        if from_builder("fx") is not None:
+            break
+        time.sleep(0.02)
+    assert from_builder("fx") == {"pairs": {}}
     print("ok")
