@@ -1,4 +1,5 @@
-"""Investor presentations, call transcripts and shareholder letters from 8-K / 6-K EX-99 exhibits.
+"""Every 8-K / 6-K EX-99 exhibit: investor presentations, call transcripts, shareholder letters,
+press releases and other exhibits.
 
 The market-data-updates pipeline (production/SEC/coreiq_sec_filing_downloader.py) saves them to
 the SEC filings container, one folder per filing:
@@ -25,7 +26,6 @@ through a read-only SAS URL.
 from __future__ import annotations
 
 import json
-import os
 import posixpath
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +42,8 @@ KINDS: Tuple[Tuple[str, str], ...] = (
     ("deck", "Decks"),
     ("transcript", "Transcripts"),
     ("shareholder_letter", "Shareholder letters"),
+    ("press_release", "Press releases"),
+    ("other", "Other exhibits"),
 )
 _KNOWN_KINDS = {k for k, _ in KINDS}
 # Document Type dropdown label -> kind. Shown after the SEC form types.
@@ -49,6 +51,8 @@ PRESENTATION_DOC_TYPES: Dict[str, str] = {
     "Investor Presentations": "deck",
     "Call Transcripts": "transcript",
     "Shareholder Letters": "shareholder_letter",
+    "Press Releases": "press_release",
+    "Other Exhibits": "other",
 }
 META_NAME = "presentation.meta.json"
 SAS_TTL = timedelta(hours=2)
@@ -120,9 +124,22 @@ def sas_url(blob_name: str, content_type: Optional[str] = None) -> Optional[str]
 # Listing
 # ---------------------------------------------------------------------------
 
+class _Incomplete(Exception):
+    """Raised inside a cached function so that a result hit by an error is not cached.
+
+    st.cache_data stores return values only: a transient storage / DB error would otherwise hide
+    a company's documents (or show "could not be loaded") for the whole cache period.
+    """
+
+    def __init__(self, result):
+        super().__init__("incomplete result")
+        self.result = result
+
+
 def _log_rows(ticker: str) -> List[dict]:
+    """Raises on a DB error (an empty list would be cached as "no documents")."""
     from core.database import db_manager
-    return db_manager.execute_query_readonly(
+    return db_manager.execute_query_readonly_raising(
         """
         SELECT id, form_type, filing_date, accession_number, meta_json
         FROM coreiq_filing_document_logs
@@ -168,14 +185,20 @@ def _folders_from_log(rows: List[dict]) -> Dict[str, dict]:
     return folders
 
 
-def _items_for_folder(folder: str, fallback: dict, ticker: str) -> List[dict]:
+def _items_for_folder(folder: str, fallback: dict, ticker: str) -> Optional[List[dict]]:
+    """The folder's documents; [] if the folder or its meta file is gone; None on a read error."""
     names = _folder_listing(folder)
+    if names is None:
+        return None
     if not names:
-        return []                        # folder gone (or unreadable): show nothing from it
+        return []                        # folder gone: show nothing from it
     meta_blob = f"{folder}/{META_NAME}"
     if meta_blob not in names:
         return []
-    meta = _as_dict(_read_blob(meta_blob))
+    raw_meta = _read_blob(meta_blob)
+    if raw_meta is None:
+        return None
+    meta = _as_dict(raw_meta)
     items = []
     for entry in meta.get("presentations") or []:
         if not isinstance(entry, dict):
@@ -205,25 +228,39 @@ def _items_for_folder(folder: str, fallback: dict, ticker: str) -> List[dict]:
     return items
 
 
-@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=200)
 def list_presentations(ticker: str) -> Dict[str, List[dict]]:
-    """{kind: [item, ...]} for ``ticker``, newest filing_date first. Only blobs that exist."""
+    """{kind: [item, ...]} for ``ticker``, newest filing_date first. Only blobs that exist.
+
+    A result hit by a storage / DB error is returned (what could be read) but not cached.
+    """
+    try:
+        return _list_presentations_cached((ticker or "").strip().upper())
+    except _Incomplete as partial:
+        return partial.result
+
+
+@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=200)
+def _list_presentations_cached(ticker: str) -> Dict[str, List[dict]]:
     grouped: Dict[str, List[dict]] = {k: [] for k, _ in KINDS}
-    ticker = (ticker or "").strip().upper()
-    if not ticker or _container() is None:
+    if not ticker:
         return grouped
+    if _container() is None:
+        raise _Incomplete(grouped)
     try:
         folders = _folders_from_log(_log_rows(ticker))
     except Exception as exc:
         log_structured_error(exc, page="company_filings", component="sec_presentations",
                              operation="read_presentation_log", context=ticker)
-        return grouped
+        raise _Incomplete(grouped)
     if not folders:
         return grouped
     with ThreadPoolExecutor(max_workers=min(8, len(folders))) as pool:
         results = list(pool.map(lambda f: _items_for_folder(f, folders[f], ticker), folders))
+    failed = sum(1 for r in results if r is None)
     seen = set()
     for items in results:
+        if items is None:
+            continue
         for item in items:
             if item["blob"] in seen:
                 continue
@@ -232,6 +269,10 @@ def list_presentations(ticker: str) -> Dict[str, List[dict]]:
     for kind in grouped:
         grouped[kind].sort(key=lambda i: (i["filing_date"], i["accession_number"], i["document"]),
                            reverse=True)
+    if failed:
+        log_warning(f"[PRESENTATIONS] {ticker}: {failed} of {len(folders)} folders could not be "
+                    f"read; not caching this list")
+        raise _Incomplete(grouped)
     dropped = len(folders) - len({i["folder"] for g in grouped.values() for i in g})
     if dropped:
         log_warning(f"[PRESENTATIONS] {ticker}: {dropped} of {len(folders)} logged folders "
@@ -239,15 +280,22 @@ def list_presentations(ticker: str) -> Dict[str, List[dict]]:
     return grouped
 
 
-@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=500)
 def logged_kinds_by_year(ticker: str) -> Dict[str, Set[str]]:
     """{filing year: {kind, ...}} from the log table alone: one indexed query, no blob calls.
 
     Cheap enough to run on every page load, so it only decides which Year / Document Type
     options to offer. The documents themselves come from list_presentations (meta + blob checks).
+    A DB error gives {} for this run only (not cached).
     """
+    try:
+        return _logged_kinds_cached((ticker or "").strip().upper())
+    except _Incomplete as partial:
+        return partial.result
+
+
+@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=500)
+def _logged_kinds_cached(ticker: str) -> Dict[str, Set[str]]:
     years: Dict[str, Set[str]] = {}
-    ticker = (ticker or "").strip().upper()
     if not ticker:
         return years
     try:
@@ -255,7 +303,7 @@ def logged_kinds_by_year(ticker: str) -> Dict[str, Set[str]]:
     except Exception as exc:
         log_structured_error(exc, page="company_filings", component="sec_presentations",
                              operation="read_presentation_log", context=ticker)
-        return years
+        raise _Incomplete(years)
     for row in rows:
         year = _date_str(row.get("filing_date"))[:4]
         if not year.isdigit():
@@ -377,6 +425,28 @@ def items_for(ticker: str, doc_type: str, year: str) -> List[dict]:
     return [i for i in list_presentations(ticker).get(kind, []) if i["filing_date"][:4] == str(year)]
 
 
+def document_options(ticker: str, items: List[dict]) -> List[Tuple[str, dict]]:
+    """(dropdown text, item) per item, same order: "Q3 FY2027 · 2026-11-19 · <label>".
+
+    Every text is unique. When two documents would read the same (two exhibits of one filing
+    both described "EX-99.2", or two filings on one day), ALL of them get their file name, and
+    the accession number if that is not enough, so none of them is left looking alike.
+    """
+    def base(item: dict) -> str:
+        text = f"{item['filing_date']} · {item['label']}"
+        period = fiscal_period_label(ticker, item["filing_date"])
+        return f"{period} · {text}" if period else text
+
+    texts = [base(i) for i in items]
+    for extra in (lambda i: i["document"], lambda i: i.get("accession_number") or i["blob"]):
+        counts: Dict[str, int] = {}
+        for t in texts:
+            counts[t] = counts.get(t, 0) + 1
+        texts = [f"{t} ({extra(i)})" if counts[t] > 1 and extra(i) not in t else t
+                 for t, i in zip(texts, items)]
+    return list(zip(texts, items))
+
+
 # ---------------------------------------------------------------------------
 # Viewing an .htm exhibit
 # ---------------------------------------------------------------------------
@@ -394,10 +464,35 @@ def _decode(raw: bytes) -> str:
     return raw.decode("latin-1", "replace")
 
 
-@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=20)
 def _exhibit_html(blob: str) -> Optional[str]:
+    try:
+        return _exhibit_html_cached(blob)
+    except _Incomplete:
+        return None
+
+
+@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=20)
+def _exhibit_html_cached(blob: str) -> str:
     raw = _read_blob(blob)
-    return _decode(raw) if raw else None
+    if raw is None:
+        raise _Incomplete(None)          # not cached: the next view retries
+    return _decode(raw)
+
+
+def pdf_bytes(blob: str) -> Optional[bytes]:
+    """A PDF exhibit's bytes for the in-page viewer; None if it cannot be read (not cached)."""
+    try:
+        return _pdf_bytes_cached(blob)
+    except _Incomplete:
+        return None
+
+
+@st.cache_data(ttl=_LIST_TTL_SECONDS, show_spinner=False, max_entries=4)
+def _pdf_bytes_cached(blob: str) -> bytes:
+    raw = _read_blob(blob)
+    if raw is None:
+        raise _Incomplete(None)
+    return raw
 
 
 def exhibit_html_with_pictures(blob: str) -> Optional[str]:
@@ -441,6 +536,7 @@ def exhibit_html_with_pictures(blob: str) -> Optional[str]:
 
 
 def clear_caches() -> None:
-    list_presentations.clear()
-    logged_kinds_by_year.clear()
-    _exhibit_html.clear()
+    _list_presentations_cached.clear()
+    _logged_kinds_cached.clear()
+    _exhibit_html_cached.clear()
+    _pdf_bytes_cached.clear()

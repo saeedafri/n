@@ -15,6 +15,7 @@ from utils.persist import persistent, bind_ram_clear
 import os
 import json
 import html
+import mimetypes
 import logging
 import re
 import threading
@@ -1032,7 +1033,8 @@ def _kw_search_document(file_path: str, keyword: str, is_pdf: bool, limit: int =
     return results
 
 
-def _render_pdf_viewer(pdf_path: str, highlight_page: int = 0, highlight_keyword: str = "") -> None:
+def _render_pdf_viewer(pdf_path: str, highlight_page: int = 0, highlight_keyword: str = "",
+                       pdf_bytes: Optional[bytes] = None) -> None:
     """
     Render a PDF using PDF.js (canvas-based, no browser PDF plugin required).
 
@@ -1049,8 +1051,9 @@ def _render_pdf_viewer(pdf_path: str, highlight_page: int = 0, highlight_keyword
       IntersectionObserver. First 3 pages appear in ~3 s; rest load on scroll.
 
     Args:
-        pdf_path:       Absolute path to the PDF file on disk.
+        pdf_path:       Absolute path to the PDF file on disk (with pdf_bytes: just its name/key).
         highlight_page: If > 0, scroll to this page number after load (keyword nav).
+        pdf_bytes:      The PDF itself, when it does not come from disk (e.g. a blob).
     """
     import base64
     import streamlit.components.v1 as components
@@ -1085,12 +1088,13 @@ def _render_pdf_viewer(pdf_path: str, highlight_page: int = 0, highlight_keyword
             for _k in _old_pdf_keys:
                 del st.session_state[_k]
         try:
-            file_size = os.path.getsize(pdf_path)
-
             _read_t0 = _perf_time.time()
-            with st.spinner("Loading filing..."):
-                with open(pdf_path, "rb") as _f:
-                    st.session_state[cache_key] = _f.read()
+            if pdf_bytes is not None:
+                st.session_state[cache_key] = pdf_bytes
+            else:
+                with st.spinner("Loading filing..."):
+                    with open(pdf_path, "rb") as _f:
+                        st.session_state[cache_key] = _f.read()
             _read_ms = (_perf_time.time() - _read_t0) * 1000
         except Exception as e:
             st.error(f"Could not read PDF: {e}")
@@ -3294,17 +3298,21 @@ def render_sec_html_viewer(html_path: str, highlight_fact_id: Optional[str] = No
 # PRESENTATIONS & TRANSCRIPTS (8-K / 6-K EX-99 exhibits, read-only)
 # =============================================================================
 
-_PRESENTATION_DOC_TYPES = ("Investor Presentations", "Call Transcripts", "Shareholder Letters")
+# Same labels as utils.sec_presentations.PRESENTATION_DOC_TYPES (imported lazily there).
+_PRESENTATION_DOC_TYPES = ("Investor Presentations", "Call Transcripts", "Shareholder Letters",
+                           "Press Releases", "Other Exhibits")
 
 
 def _render_presentation_document(company: str, doc_type: str, year: str,
                                   item: Optional[Dict[str, Any]]) -> None:
-    """Main viewer for an investor presentation / call transcript / shareholder letter."""
+    """Main viewer for an 8-K / 6-K EX-99 exhibit (presentation, transcript, letter, press release, other)."""
     import streamlit.components.v1 as components
-    from utils.sec_presentations import exhibit_html_with_pictures, sas_url
+    from utils.sec_presentations import exhibit_html_with_pictures, pdf_bytes, sas_url
 
     if not item:
-        st.info(f"No {doc_type.lower()} filed by {company} in {year}.")
+        # The Year / Document Type options come from the log; the documents come from storage. A
+        # document removed later (or unreadable just now) leaves the option with nothing to show.
+        st.info(f"No {doc_type.lower()} from {company} in {year} can be shown right now.")
         return
 
     head_l, head_r = st.columns([0.8, 0.2], vertical_alignment="center")
@@ -3318,12 +3326,29 @@ def _render_presentation_document(company: str, doc_type: str, year: str,
     )
 
     if item["ext"] == ".pdf":
+        # PDF.js viewer, as for filing PDFs: Chrome will not run its PDF plugin inside Streamlit's
+        # sandboxed component iframe, so an iframe of the blob URL stayed blank.
         pdf_url = sas_url(item["blob"], content_type="application/pdf")
-        if not pdf_url:
+        if pdf_url:
+            head_r.link_button("Open PDF in new tab", pdf_url, use_container_width=True)
+        with st.spinner("Loading document..."):
+            data = pdf_bytes(item["blob"])
+        if not data:
             st.error("This document could not be loaded from storage.")
             return
-        head_r.link_button("Open PDF in new tab", pdf_url, use_container_width=True)
-        components.iframe(pdf_url, height=900)
+        _render_pdf_viewer(item["blob"], pdf_bytes=data)
+        return
+
+    if item["ext"] not in (".htm", ".html"):
+        # e.g. .txt or .xlsx "other" exhibits: no viewer here, open the file itself. Storage sends
+        # these as application/octet-stream, so name the real type or the browser downloads a .txt
+        # press release instead of showing it.
+        _ctype = "text/plain; charset=utf-8" if item["ext"] == ".txt" else mimetypes.guess_type(item["document"])[0]
+        file_url = sas_url(item["blob"], content_type=_ctype)
+        if file_url:
+            st.link_button(f"Open {item['document']}", file_url)
+        else:
+            st.error("This document could not be loaded from storage.")
         return
 
     with st.spinner("Loading document..."):
@@ -3740,18 +3765,10 @@ def main():
         # Investor presentation / transcript / letter: the 4th box picks the document.
         # Options are the display strings themselves (no format_func, see the Year box).
         elif doc_type in _PRESENTATION_DOC_TYPES:
-            from utils.sec_presentations import fiscal_period_label, items_for
+            from utils.sec_presentations import document_options, items_for
             with st.spinner("Loading documents..."):
                 _pres_items = items_for(company, doc_type, _cur_year)
-            _pres_by_label: Dict[str, Dict[str, Any]] = {}
-            for _it in _pres_items:                       # newest first
-                _lbl = f"{_it['filing_date']} · {_it['label']}"
-                _fp = fiscal_period_label(company, _it["filing_date"])
-                if _fp:
-                    _lbl = f"{_fp} · {_lbl}"
-                if _lbl in _pres_by_label:
-                    _lbl = f"{_lbl} ({_it['document']})"
-                _pres_by_label[_lbl] = _it
+            _pres_by_label: Dict[str, Dict[str, Any]] = dict(document_options(company, _pres_items))
             _pres_opts = list(_pres_by_label)
             if _pres_opts and st.session_state.get("cf_pres_doc_select") not in _pres_opts:
                 st.session_state["cf_pres_doc_select"] = _pres_opts[0]

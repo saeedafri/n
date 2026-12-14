@@ -126,13 +126,10 @@ PY
 
 echo "[STARTUP] Starting the BIP design (Streamlit, app/bip/serve.py) on port ${PORT}..."
 # exec: Streamlit replaces this shell, so it stays the same process Azure starts, stops and restarts.
-#
-# app/bip/serve.py = `streamlit run app/bip_app.py` (the BIP design; every old page runs inside its shell) with three
-# changes to this process's Streamlit server only: old pages-folder routing off, the theme set before first paint, and
-# two-level addresses (/company/financials) redirected to their page. Same flags as before otherwise.
-# BIP's data comes from CIP STG's BIP: App Settings BIP_REMOTE (https://cip-stg.coresight.com/bip) and BIP_API_KEY.
-#
-# Rollback to the old app: replace the exec below with the previous command:
+# app/bip/serve.py = `streamlit run app/bip_app.py`: the BIP design, every old page inside its shell, and the same
+# background services main.py starts (app/core/app_startup.py). BIP's data is built from the market-data database by a
+# separate low-priority builder process into /home/bip-data (kept across restarts; only changed companies are rebuilt).
+# Rollback to the old app: replace the exec below with
 #   exec streamlit run --server.port="${PORT}" --server.address=0.0.0.0 \
 #     --client.showSidebarNavigation=False --ui.hideTopBar=True app/main.py
 exec "$PYTHON" app/bip/serve.py \
