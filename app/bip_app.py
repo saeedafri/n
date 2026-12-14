@@ -28,13 +28,20 @@ app_startup.setup_ssl()
 
 from bip import store, ui
 store.open_connections()   # once per process, in the background: the first page's DB connections
+from core import auth_manager
 from core.auth_manager import get_auth_manager, require_auth
+
+auth_manager.HOME_PAGE, auth_manager.HOME_PATH = ui.page_file("/"), "/"   # sign-in lands on BIP's home, not main.py's
 
 pages = [st.Page(ui.page_file(route), title=" · ".join(x for x in (title, "BIP", "Coresight Research") if x), url_path=ui.url_path(route) or "index",
                  default=route == "/") for route, title in ui.ROUTES]
 bridge = st.Page("pages/logout_bridge.py", title="Signing out", url_path="logout_bridge")   # main.py's sign-out, unchanged
-current = st.navigation([*pages, bridge], position="hidden")
-if current.url_path == bridge.url_path:
+login = st.Page("pages/login.py", title="Sign in · BIP · Coresight Research", url_path="login")   # main.py's sign-in, unchanged
+current = st.navigation([*pages, bridge, login], position="hidden")
+# the identity provider returns to "/" (OIDC_REDIRECT_URI): hand its answer to the sign-in page, query params kept
+if current.url_path != login.url_path and {"code", "error", "oidc_handoff", "oidc_post_logout"} & set(st.query_params):
+    st.switch_page(login, query_params=st.query_params.to_dict())
+if current.url_path in (bridge.url_path, login.url_path):
     current.run()
     st.stop()
 if st.query_params.get("action") == "logout":   # the rail's Log out, as main.py routes ?action=logout

@@ -140,6 +140,7 @@ if IS_OIDC_ENV and os.environ.get("_OIDC_CFG_LOGGED") != "1":
     except Exception:
         pass
 
+from core import auth_manager
 from core.auth_manager import (
     login_user,
     is_authenticated,
@@ -976,7 +977,7 @@ def _complete_oidc_login(token_data: Dict[str, Any]) -> None:
             st.session_state.pop(_key, None)
         log_timing("OIDC_COMPLETE_LOGIN", (perf_counter() - start) * 1000, f"user={user_email}")
         render_auth_cookie_handoff_redirect(
-            target_path="/home",
+            target_path=auth_manager.HOME_PATH,
             message="Completing sign-in…",
         )
         st.stop()
@@ -1227,7 +1228,7 @@ try:
                 )
                 log_timing("FAST_RESTORE_total", _t_restore_ms,
                            f"result=REDIRECT user={_fast_restore_data.get('user_email')!r}", level="WARNING")
-                st.switch_page("pages/home.py")
+                st.switch_page(auth_manager.HOME_PAGE)
                 st.stop()
             else:
                 slog_warning(
@@ -1242,7 +1243,7 @@ try:
                         "[LOGIN] session_state auth without HTTP cookie — running cookie handoff"
                     )
                     render_auth_cookie_handoff_redirect(
-                        target_path="/home",
+                        target_path=auth_manager.HOME_PATH,
                         message="Completing sign-in…",
                     )
                     st.stop()
@@ -1285,11 +1286,11 @@ try:
                     _make_loading_overlay("Loading your workspace…"),
                     unsafe_allow_html=True
                 )
-                st.switch_page("pages/home.py")
+                st.switch_page(auth_manager.HOME_PAGE)
                 st.stop()
             elif is_authenticated():
                 render_auth_cookie_handoff_redirect(
-                    target_path="/home",
+                    target_path=auth_manager.HOME_PATH,
                     message="Completing sign-in…",
                 )
                 st.stop()
@@ -1677,7 +1678,7 @@ def main():
                         if result.success:
                             st.session_state.is_authenticating = False
                             render_auth_cookie_handoff_redirect(
-                                target_path="/home",
+                                target_path=auth_manager.HOME_PATH,
                                 message="Completing sign-in…",
                             )
                             st.stop()

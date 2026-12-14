@@ -54,6 +54,8 @@ COOKIE_NAME = "auth_session"
 COOKIE_MAX_AGE_DAYS = 7
 LEGACY_COOKIE_DOMAIN = ".coresight.com"
 LOGOUT_BRIDGE_COOKIE_NAME = "auth_logout_bridge"
+# Where sign-in lands (login.py): main.py's Home. bip_app.py points both at BIP's own home page.
+HOME_PAGE, HOME_PATH = "pages/home.py", "/home"
 _LOGOUT_BRIDGE_MAX_AGE_SECONDS = int(os.getenv("AUTH_LOGOUT_BRIDGE_MAX_AGE_SECONDS", "120"))
 
 
@@ -1330,7 +1332,9 @@ def require_auth(redirect_to: str = "login", page: str = "") -> Optional[Dict[st
         return get_auth_manager().require_auth(redirect_to, page=page)
     except Exception as e:
         log_structured_error(e, page="auth_manager", component="require_auth", operation="module_require_auth")
-        return None
+        # Fail closed: the sign-in page could not be opened, so the protected page must not run either.
+        st.warning("Please sign in to continue. Reload the page to try again.")
+        st.stop()
 
 
 def is_authenticated() -> bool:
