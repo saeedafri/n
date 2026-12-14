@@ -1,10 +1,9 @@
 """/company/news (News.tsx): Date / Category / Source / Sort pills, a debounced search, the company's articles (date,
 category, source, headline, summary) and the next report. One file per company (the articles tagged with it over 12
-months: v1/news/<T>, api/news_native.py); every filter runs on it here. Every filter lives in the URL
+months: v1/news/<T>, bip/build_news.py); every filter runs on it here. Every filter lives in the URL
 (?date=&cat=&src=&sort=&q=)."""
 from __future__ import annotations
 
-import json
 import unicodedata
 from datetime import date, datetime, timedelta
 from html import escape
@@ -47,23 +46,12 @@ SEARCH_JS = """<script>(() => {
 })();</script>"""
 
 
-@st.cache_data(max_entries=64, ttl=300, show_spinner=False)
-def built_news(ticker: str) -> dict | None:
-    """A company without a published file: the same file built in memory by BIP's own function (read-only SELECTs)."""
-    from contextlib import closing
-    from api import db, news_native
-    with closing(db.connect()) as conn:
-        doc = news_native.company_news(conn, ticker, date.today() - timedelta(days=news_native.DAYS))
-    return json.loads(json.dumps(doc, default=str))
-
-
 def news_file(ticker: str):
-    doc = data.load(f"v1/news/{ticker}")              # remote mode: BIP's API builds a missing file itself
-    if doc is None and not data.REMOTE and data.company_title(ticker)["known"]:
-        try:
-            doc = built_news(ticker)
-        except Exception as e:
-            return None, str(e) or type(e).__name__
+    """The company's file (built on its first visit when the builder has not reached it yet)."""
+    try:
+        doc = data.load(f"v1/news/{ticker}")
+    except Exception as e:
+        return None, str(e) or type(e).__name__
     return doc, "" if doc is not None else "unknown company"
 
 

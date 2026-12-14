@@ -12,6 +12,7 @@ Two more changes to this process's Streamlit server (the shared install is not t
     any two sessions ending before the browser fetches it delete it and the download fails with 404.
 """
 import sys
+import time
 from pathlib import Path
 
 from streamlit.runtime.media_file_manager import MediaFileManager
@@ -82,6 +83,28 @@ def keep_deferred_file(self, file_id: str) -> str:
 
 
 MediaFileManager.execute_deferred = keep_deferred_file
+
+# A download button's callable is dropped by the orphan sweep at the end of ANY session's run once its own session has
+# started a new run, so a click on the still-shown button failed ("Deferred file … not found", 2 of 6 with two users).
+# Keep each callable for 2 minutes after it was registered (cost: the closures made in the last 2 minutes).
+DEFERRED_KEEP_S = 120
+add_deferred, sweep_deferred = MediaFileManager.add_deferred, MediaFileManager._remove_orphaned_deferred_callables
+
+
+def add_deferred_kept(self, *args, **kwargs):
+    file_id = add_deferred(self, *args, **kwargs)
+    with self._lock:
+        self._deferred_callables[file_id]["made_at"] = time.time()
+    return file_id
+
+
+def sweep_old_deferred(self):
+    young = {k: v for k, v in self._deferred_callables.items() if time.time() - v.get("made_at", 0) < DEFERRED_KEEP_S}
+    sweep_deferred(self)
+    self._deferred_callables.update(young)
+
+
+MediaFileManager.add_deferred, MediaFileManager._remove_orphaned_deferred_callables = add_deferred_kept, sweep_old_deferred
 
 sys.argv = ["streamlit", "run", str(Path(__file__).resolve().parents[1] / "bip_app.py"), "--ui.hideTopBar", "true", *sys.argv[1:]]
 sys.exit(cli.main())

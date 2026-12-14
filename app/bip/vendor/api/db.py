@@ -21,7 +21,7 @@ def connect():
               / "DigiCertGlobalRootG2.crt.pem")
     return pymysql.connect(host=os.environ["DB_HOST"], port=int(os.environ.get("DB_PORT", 3306)), user=os.environ["DB_USER"],
                            password=os.environ["DB_PASSWORD"], database=os.environ["DB_NAME"], connect_timeout=10,
-                           read_timeout=20, autocommit=True,
+                           read_timeout=int(os.environ.get("BIP_DB_READ_TIMEOUT", 120)), autocommit=True,
                            ssl={"ca": str(ca)} if ca.exists() and os.environ.get("ENABLE_SSL", "true") != "false" else None)
 
 

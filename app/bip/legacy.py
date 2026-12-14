@@ -85,7 +85,8 @@ def quiet_chrome() -> None:
 def refuse_writes() -> None:
     """Every statement goes through PyMySQL's Cursor.execute (SQLAlchemy and raw connections alike): writes stop there,
     as in BIP's engine (publisher/engine.py read_only_database). "CREATE TABLE IF NOT EXISTS" is skipped: the tables exist."""
-    import pymysql.cursors as cursors
+    import pymysql   # parent first: "import pymysql.cursors" alone holds the child's import lock while it waits for a
+    import pymysql.cursors as cursors   # background thread's "import pymysql" (SQLAlchemy), which needs it: _DeadlockError
     if getattr(cursors.Cursor.execute, "bip_read_only", False):
         return
     real_execute, real_many = cursors.Cursor.execute, cursors.Cursor.executemany

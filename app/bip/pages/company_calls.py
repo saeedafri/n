@@ -1,90 +1,41 @@
 """/company/calls (Calls.tsx): Company / Year / Quarter pickers, the call's figures (revenue and EPS against consensus,
 call date), a sticky Contents panel beside the transcript (prepared remarks by speaker, each Q&A question),
-find-in-transcript (in the browser, no rerun), the PDF download and the past calls. Transcripts: the company's prebuilt
-calls file (periods + the call it opens on), else the app's own transcript functions (BIP publisher/pages/transcripts.py,
-as BIP's API answers /api/v2/transcripts/*); revenue and EPS from the quarterly views, consensus from estimates or the
-earnings calendar. The year and quarter live in the URL (?t=&year=&quarter=)."""
+find-in-transcript (in the browser, no rerun), the PDF download and the past calls. The company's calls file (periods
+and the last 8 calls' headers, v1/calls/<T>, bip/build_news.py); a transcript is read when it is opened, its PDF built
+on click; revenue and EPS from the quarterly views, consensus from estimates or the earnings calendar. The year and
+quarter live in the URL (?t=&year=&quarter=)."""
 from __future__ import annotations
 
-import json
-import os
 import re
-import tempfile
-from functools import cache
 from html import escape
-from pathlib import Path
-from urllib.parse import urlencode
 
 import streamlit as st
 
-from bip import company, data, ui
-
-STATE = Path(os.environ.get("BIP_STATE_DIR") or data.BIP_REPO / ".local" / "state")
-
-
-@cache
-def transcripts():
-    """BIP's transcripts module over this app's own earnings-call functions (app/pages/earnings_calls.py) and
-    repository (data.repository, read-only)."""
-    from publisher.pages import transcripts as tx
-    tx.PAGE.update({k: v for k, v in company.page_code("earnings_calls").items() if not k.startswith("__")})
-    return tx
+from bip import build_news, company, data, ui
 
 
 def calls_file(ticker: str) -> dict:
     return data.load(f"v1/calls/{ticker}") or {}
 
 
-def remote_answer(op: str, **q) -> dict:
-    """Remote mode: BIP's GET /api/v2/transcripts/{op} (the same functions, answered there); raises with BIP's error."""
-    status, body = data.fetch(f"/api/v2/transcripts/{op}?{urlencode(q)}")
-    try:
-        doc = json.loads(body)
-    except ValueError:
-        doc = {}
-    if status != 200:
-        raise RuntimeError(doc.get("error") or f"BIP answered {status or 'nothing'}")
-    return doc
-
-
 @st.cache_data(max_entries=256, ttl=300, show_spinner=False)
 def periods(ticker: str) -> dict:
-    """Year and quarter choices and the defaults (GET /api/v2/transcripts/periods)."""
-    return calls_file(ticker).get("periods") or (remote_answer("periods", ticker=ticker) if data.REMOTE else transcripts().periods(ticker))
+    """Year and quarter choices and the defaults."""
+    return calls_file(ticker).get("periods")
 
 
 @st.cache_data(max_entries=256, ttl=300, show_spinner=False)
 def transcript(ticker: str, year: str, quarter: str) -> dict:
     """One call: speaker sections and its header (report date, quarter end, fiscal period), or {"error"}."""
-    f = calls_file(ticker)
-    landing = f.get("landing") or {}
-    if (landing.get("year"), landing.get("quarter")) == (year, quarter):
-        return landing["transcript"]
     try:
-        doc = (remote_answer("transcript", ticker=ticker, year=year, quarter=quarter) if data.REMOTE
-               else transcripts().transcript(ticker, year, quarter, with_head=False))
-        if doc.get("segments"):
-            head = next((c for c in f.get("calls", []) if (c["year"], c["quarter"]) == (year, quarter)), None)
-            doc.update({k: head[k] for k in ("dates", "fiscal_period_label", "report_date", "fiscal_period_end_date")}
-                       if head else {} if data.REMOTE else transcripts().head(ticker, year, quarter))
-        return doc
+        return build_news.transcript(ticker, year, quarter)
     except Exception as e:
         return {"error": str(e) or type(e).__name__}
 
 
 def transcript_pdf(ticker: str, year: str, quarter: str) -> bytes:
-    """The transcript PDF: the one BIP wrote ahead, else the page's own generator (written once to a temp folder).
-    Remote mode: BIP's /api/v2/transcripts/pdf (a PDF not written ahead is generated there: up to a minute)."""
-    if data.REMOTE:
-        status, body = data.fetch(f"/api/v2/transcripts/pdf?{urlencode({'ticker': ticker, 'year': year, 'quarter': quarter})}", timeout=60)
-        return body if status == 200 else b""
-    ready = STATE / "transcripts" / f"{ticker}_{year}_{quarter}_Earnings_Transcript.pdf"
-    if ready.exists():
-        return ready.read_bytes()
-    out = Path(tempfile.gettempdir()) / "bip-transcripts"
-    out.mkdir(exist_ok=True)
-    path = transcripts().pdf(ticker, year, quarter, str(out))
-    return Path(path).read_bytes() if path else b""
+    """The transcript PDF, built on click by the Earnings calls page's own generator."""
+    return build_news.transcript_pdf(ticker, year, quarter, transcript(ticker, year, quarter))
 
 
 def landing(p: dict, year: str, quarter: str) -> dict:

@@ -1,15 +1,13 @@
 """/api-guide: how to read the market data from your own programs (REST with an API key) or from an AI assistant (MCP)
 (web/app/api-guide/page.tsx). The API and MCP server are BIP's (FastAPI); this Streamlit app serves neither, so the
-examples name BIP's site: BIP_API_SITE (e.g. https://cip-stg.coresight.com/bip), else a placeholder as Next.js shows
-before it knows its own origin."""
-import os
+examples show a placeholder site, as Next.js does before it knows its own origin."""
 from html import escape
 
 import streamlit as st
 
 from bip import ui
 
-site = escape(os.environ.get("BIP_API_SITE") or os.environ.get("BIP_REMOTE") or "https://<this-site>")   # remote mode: the API is BIP's on CIP STG
+site = escape("https://<this-site>")
 keys = escape(ui.href("/keys"))
 
 ui.page_title("API guide")

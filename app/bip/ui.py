@@ -325,6 +325,9 @@ def shell(current, pages, auth: dict) -> None:
     # a container keeps the last run's header on screen until this run's replaces it (st.empty would blank it first)
     st.session_state["bip-header"] = st.container()
     st.session_state["bip-header-drawn"] = not (e["viewing"] and e["level"])
+    if problem := data.source_problem():                # every page would be empty: say why, once, at the top
+        print(f"[BIP] data source: {problem}", flush=True)
+        st.error(problem, icon=":material/cloud_off:")
     if route not in PAGE_FILTERS:
         draw_header()
 

@@ -5,7 +5,6 @@ table. Category is ?category=, the adjustment the header's ?adj=; the chart rang
 """
 from __future__ import annotations
 
-import json
 import math
 import re
 from html import escape
@@ -188,21 +187,10 @@ def build_income(d: dict) -> dict:
 BUILD = {"retail-sales": build_retail_sales, "inflation": build_inflation, "imports": build_imports, "income": build_income}
 
 
-@st.cache_data(max_entries=32, ttl=data.TTL_S, show_spinner=False)
 def live_answer(name: str) -> tuple[dict | None, str]:
-    """A view with no published file, answered by BIP's own builder (read-only), or its error ("unknown retail category X").
-    Remote mode: BIP's API already answered it live (data.load); only its error text is read here."""
-    if data.REMOTE:
-        status, body = data.fetch(data.remote_path(f"v1/macro/{name}"))
-        try:
-            return None, json.loads(body)["error"]
-        except (ValueError, KeyError, TypeError):
-            return None, f"BIP answered {status or 'nothing'}"
-    from api import macro
-    try:
-        return macro.answer(name), ""
-    except macro.RequestError as e:
-        return None, e.message
+    """A macro view data.load did not answer, with the reason ("unknown retail category X"), as Next.js shows the API's text."""
+    from bip import build_macro
+    return build_macro.macro_view(name)
 
 
 def series_answer(series: str, adj: str, category: str) -> tuple[dict | None, str]:

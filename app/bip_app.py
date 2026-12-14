@@ -7,11 +7,16 @@ and the footer after it; links anywhere on the page navigate inside this session
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from core import app_startup
+
+app_startup.prepare_process(Path(__file__).parent)   # main.py's process setup: no bytecode, __pycache__ cleanup, boot overlay
+
 from dotenv import load_dotenv
 
 load_dotenv()
-sys.path.insert(0, str(Path(__file__).parent))
 
+import pymysql.cursors  # noqa: F401  imported here, once: two boot threads importing it at once broke the import
 import streamlit as st
 
 st.set_page_config(   # no page_title: it would replace every st.Page's title
@@ -19,9 +24,10 @@ st.set_page_config(   # no page_title: it would replace every st.Page's title
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+app_startup.setup_ssl()
 
 from bip import ui
-from core.auth_manager import require_auth
+from core.auth_manager import get_auth_manager, require_auth
 
 pages = [st.Page(ui.page_file(route), title=" · ".join(x for x in (title, "BIP", "Coresight Research") if x), url_path=ui.url_path(route) or "index",
                  default=route == "/") for route, title in ui.ROUTES]
@@ -34,6 +40,11 @@ if st.query_params.get("action") == "logout":   # the rail's Log out, as main.py
     from core.auth_manager import stash_logout_context
     stash_logout_context(st.session_state.get("auth_data"))
     st.switch_page(bridge)
+# main.py's background warmups and refreshers (they keep the caches current and the old pages warm). Before the sign-in
+# gate, as in main.py, so the boot warm (startup.sh's script-health-check, no browser) starts them; the cookie is read
+# first so the signed-in-only parts know the session.
+get_auth_manager().is_authenticated()
+app_startup.start_background_work(bool(st.session_state.get("authenticated") and st.session_state.get("auth_data")))
 auth = require_auth(page=current.url_path or "home") or {}
 
 ui.shell(current, pages, auth)

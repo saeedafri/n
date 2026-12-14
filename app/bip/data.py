@@ -1,10 +1,9 @@
 """Data for the BIP pages, identical to the Next.js app's.
 
-Prebuilt files: the gzipped JSON the Next.js app fetches, under BIP_PUBLISH_DIR, read through `load` (one bounded
-st.cache_data, keyed by path and file time, so a republished file is read again). Live answers: BIP's own Python
-functions (BIP-NextJs/api, imported, never called over HTTP); the database is only read.
-Remote mode (env BIP_REMOTE, e.g. https://cip-stg.coresight.com/bip, with BIP_API_KEY): `load` and `published_file` ask
-BIP's API over HTTPS instead (MIP STG has no BIP repo and no prebuilt files); without the repo, BIP_REPO is bip/vendor.
+`load(name)` answers a name the Next.js app fetches ("v1/macro/overview.sa", "v1/md/TGT/key_stats.annual") from
+bip/store.py, which MIP builds itself from the market-data database (read-only); downloads (`published_file`) are built
+on click. BIP_DATA=files reads BIP-NextJs's prebuilt files instead (BIP_PUBLISH_DIR), the oracle for parity tests.
+Live answers (admin, watch lists): BIP's own Python functions compiled from its source (bip/vendor without the repo).
 """
 from __future__ import annotations
 
@@ -15,20 +14,19 @@ import re
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
-from collections import OrderedDict
 from html import unescape
 from pathlib import Path
 from urllib.parse import quote
 
 import streamlit as st
 
+from bip import store
+
 BIP_REPO = Path(os.environ.get("BIP_REPO") or Path.home() / "All-Code-Base" / "BIP-NextJs")
 if not BIP_REPO.exists():
-    BIP_REPO = Path(__file__).parent / "vendor"     # the few BIP files this app reads (see docs/BIP-STREAMLIT.md, Remote mode)
-PUB = Path(os.environ.get("BIP_PUBLISH_DIR") or BIP_REPO / ".local" / "pub")
-REMOTE = os.environ.get("BIP_REMOTE", "").rstrip("/")
+    BIP_REPO = Path(__file__).parent / "vendor"     # the few BIP files this app reads (admin, watch lists, tables_of)
+PUB = Path(os.environ.get("BIP_PUBLISH_DIR") or Path.home() / "All-Code-Base" / "BIP-NextJs" / ".local" / "pub")
+FILES = os.environ.get("BIP_DATA", "") == "files"
 if str(BIP_REPO) not in sys.path:
     sys.path.append(str(BIP_REPO))
 # BIP's api/db.py reads DB_*; this app's .env names them STG_DB_* (the mapping BIP's deploy/dev_env.sh makes)
@@ -44,60 +42,17 @@ TTL_S = 300
 
 
 def pub_path(name: str) -> Path:
-    """A published file's path: `pub_path("v1/md/TGT/income_statement.annual.xlsx")`."""
+    """A BIP prebuilt file's path (BIP_DATA=files): `pub_path("v1/md/TGT/income_statement.annual.xlsx")`."""
     return PUB / name
 
 
-FETCHED: OrderedDict = OrderedDict()   # remote path → (time, status, body, gzipped); kept past TTL_S as the stale copy
-FETCH_LOCK = threading.Lock()
-
-
-def fetch(path: str, timeout: float = 10) -> tuple[int, bytes]:
-    """(status, body) of GET {BIP_REMOTE}{path} with the API key: kept TTL_S in memory (512 answers, least used out);
-    after that asked again, and a 429, 5xx, timeout or no answer serves the last good copy (asked again in 30 s).
-    status 0: no answer and no copy (a 404 is kept like an answer)."""
-    now = time.time()
-    with FETCH_LOCK:
-        hit = FETCHED.get(path)
-        if hit:
-            FETCHED.move_to_end(path)
-    # ponytail: no per-path lock, so sessions asking the same cold path at the same moment each send a request
-    if not hit or now - hit[0] >= TTL_S:
-        request = urllib.request.Request(REMOTE + path, headers={
-            "Authorization": f"Bearer {os.environ.get('BIP_API_KEY', '')}", "Accept-Encoding": "gzip", "User-Agent": "MIP-BIP-Streamlit"})
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as r:
-                fresh = (now, r.status, r.read(), r.headers.get("Content-Encoding") == "gzip")
-        except urllib.error.HTTPError as e:
-            fresh = (now, e.code, e.read(), e.headers.get("Content-Encoding") == "gzip")
-        except (OSError, ValueError):                 # timeout, refused, DNS, TLS
-            fresh = (now, 0, b"", False)
-        if fresh[1] in (0, 429) or fresh[1] >= 500:     # asked again in 30 s; meanwhile the last good copy, if any
-            fresh = (now - TTL_S + 30, *(hit[1:] if hit and hit[1] == 200 else fresh[1:]))
-        hit = fresh
-        with FETCH_LOCK:
-            FETCHED[path] = hit
-            FETCHED.move_to_end(path)
-            while len(FETCHED) > 512:
-                FETCHED.popitem(last=False)
-    return hit[1], gzip.decompress(hit[2]) if hit[3] else hit[2]
-
-
-def remote_path(name: str) -> str:
-    """BIP's URL for a prebuilt file's name: "v1/md/TGT/header" → "/api/v1/md/TGT/header"; news is under /news/company/."""
-    return "/api/" + re.sub(r"^v1/news/", "v1/news/company/", name)
-
-
 def published_file(name: str):
-    """A published binary file (`"v1/md/TGT/income_statement.annual.xlsx"`) as a function returning its bytes, None when it
-    is not there (remote mode: asked of BIP's API on call; b"" when it cannot answer)."""
-    if REMOTE:
-        def read():
-            status, body = fetch(remote_path(name))
-            return body if status == 200 else b""
-        return read
-    path = pub_path(name)
-    return path.read_bytes if path.exists() else None
+    """A download (`"v1/md/TGT/income_statement.annual.xlsx"`) as a function returning its bytes, built on click; None
+    when there is nothing to download."""
+    if FILES:
+        path = pub_path(name)
+        return path.read_bytes if path.exists() else None
+    return store.file(name)
 
 
 @st.cache_data(max_entries=512, ttl=TTL_S, show_spinner=False)
@@ -106,16 +61,21 @@ def read_json(path: str, mtime: float):
 
 
 def load(name: str, default=None):
-    """A prebuilt JSON file by its path under BIP_PUBLISH_DIR without `.json.gz`, the way the Next.js app names its URL:
-    `load("v1/macro/overview.sa")`, `load("v1/md/TGT/key_stats.annual")`. `default` when the file is missing."""
-    if REMOTE:
-        status, body = fetch(remote_path(name))
-        return json.loads(body) if status == 200 else default
+    """The doc for a name the Next.js app fetches, its URL path without `.json.gz`: `load("v1/macro/overview.sa")`,
+    `load("v1/md/TGT/key_stats.annual")`. `default` when there is none."""
+    if not FILES:
+        found = store.get(name)
+        return default if found is None else found
     path = PUB / f"{name}.json.gz"
     try:
         return read_json(str(path), path.stat().st_mtime)
     except FileNotFoundError:
         return default
+
+
+def source_problem() -> str:
+    """Why BIP's data can't be read, in words an admin can act on; "" when it can."""
+    return f"BIP_DATA=files, but {PUB} is not on this server." if FILES and not PUB.exists() else ""
 
 
 def companies() -> list[dict]:
