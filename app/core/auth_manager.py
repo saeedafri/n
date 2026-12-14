@@ -54,6 +54,8 @@ COOKIE_NAME = "auth_session"
 COOKIE_MAX_AGE_DAYS = 7
 LEGACY_COOKIE_DOMAIN = ".coresight.com"
 LOGOUT_BRIDGE_COOKIE_NAME = "auth_logout_bridge"
+# Set by logout_bridge, cleared by a completed sign-in: the next sign-in asks the provider for a password (prompt=login)
+SIGNED_OUT_COOKIE_NAME = "auth_signed_out"
 # Where sign-in lands (login.py): main.py's Home. bip_app.py points both at BIP's own home page.
 HOME_PAGE, HOME_PATH = "pages/home.py", "/home"
 _LOGOUT_BRIDGE_MAX_AGE_SECONDS = int(os.getenv("AUTH_LOGOUT_BRIDGE_MAX_AGE_SECONDS", "120"))
@@ -153,15 +155,17 @@ _LOGOUT_BRIDGE_SYNC_WAIT_MS = int(os.getenv("AUTH_LOGOUT_BRIDGE_SYNC_WAIT_MS", "
 _LOGOUT_BRIDGE_SYNC_POLL_MS = int(os.getenv("AUTH_LOGOUT_BRIDGE_SYNC_POLL_MS", "50"))
 
 
-# ── id_token temp-file cache ───────────────────────────────────────────────────
+# ── id_token file cache ───────────────────────────────────────────────────────
 # id_token is NOT stored in the auth_session cookie (too large, risks >4 KB).
-# It is persisted here for OIDC logout across browser refreshes/new sessions.
+# It is kept for OIDC logout (id_token_hint) in the persistent auth folder, not /tmp: /tmp is wiped on every
+# restart/deploy, which turned logout into a local-only logout, left the provider's session alive and let the next
+# "Sign in" through without a password.
 _ID_TOKEN_TTL = COOKIE_MAX_AGE_DAYS * 86400  # same lifetime as cookie
 
 
 def _id_token_path(session_id: str) -> str:
     h = hashlib.sha256(session_id.encode()).hexdigest()[:20]
-    return os.path.join(tempfile.gettempdir(), f"_oidc_idtok_{h}.json")
+    return os.path.join(_auth_state_dir(), f"_oidc_idtok_{h}.json")
 
 
 def _store_id_token(session_id: str, id_token: str, user_email: str = "") -> None:
@@ -177,8 +181,8 @@ def _store_id_token(session_id: str, id_token: str, user_email: str = "") -> Non
         pass
 
 
-def _load_id_token(session_id: str) -> str:
-    """Retrieve id_token from temp file."""
+def load_id_token(session_id: str) -> str:
+    """The id_token kept for this session at sign-in, or ""."""
     if not session_id:
         return ""
     try:
@@ -207,7 +211,7 @@ def _load_id_token(session_id: str) -> str:
 # wiped on every restart/deploy, which silently re-validated every logged-out cookie
 # for the rest of its 7-day life. Same TTL as the cookie (7 days).
 
-def _revoked_sessions_dir() -> str:
+def _auth_state_dir() -> str:
     try:
         from utils.materialize import _cache_dir
         base = _cache_dir()
@@ -216,14 +220,14 @@ def _revoked_sessions_dir() -> str:
             os.makedirs(path, exist_ok=True)
             return path
     except Exception as e:
-        log_structured_error(e, page="auth_manager", component="_revoked_sessions_dir",
+        log_structured_error(e, page="auth_manager", component="_auth_state_dir",
                              operation="resolve_persistent_dir")
     return tempfile.gettempdir()
 
 
 def _invalidated_path(session_id: str) -> str:
     h = hashlib.sha256(session_id.encode()).hexdigest()[:20]
-    return os.path.join(_revoked_sessions_dir(), f"_oidc_invalid_{h}.json")
+    return os.path.join(_auth_state_dir(), f"_oidc_invalid_{h}.json")
 
 
 def _verified_cookie_payload(raw: Any) -> Optional[Dict[str, Any]]:
@@ -450,6 +454,7 @@ def render_auth_cookie_handoff_redirect(
     clear_lines = (
         build_cookie_clear_js_lines(COOKIE_NAME)
         + build_cookie_clear_js_lines(LOGOUT_BRIDGE_COOKIE_NAME)
+        + build_cookie_clear_js_lines(SIGNED_OUT_COOKIE_NAME)
     )
     set_line = build_host_only_set_cookie_js(COOKIE_NAME, cookie_value_json)
     parent_script = (
@@ -724,7 +729,7 @@ class AuthManager:
 
             # id_token may be absent from cookie (slim cookie design) — fetch from temp file
             if not id_token and session_id:
-                id_token = _load_id_token(session_id)
+                id_token = load_id_token(session_id)
                 if id_token:
                     log_timing(
                         "AUTH_STASH_LOGOUT_ID_TOKEN",

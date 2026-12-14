@@ -1539,7 +1539,8 @@ def main():
                 unsafe_allow_html=True)
 
             # Pre-build authorize URL — JS navigates directly to Stage3 (no server round trip).
-            _md_force_prompt = bool(st.session_state.pop("__force_prompt_login", False))
+            _md_force_prompt = bool(st.session_state.pop("__force_prompt_login", False)
+                                    or st.context.cookies.get(auth_manager.SIGNED_OUT_COOKIE_NAME))   # just logged out
             _md_sso_url = _build_authorize_url(force_login=_md_force_prompt)
 
             st.markdown(

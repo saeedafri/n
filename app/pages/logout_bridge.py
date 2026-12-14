@@ -310,22 +310,11 @@ if not id_token_hint:
         pass
 
     if _slim_session_id:
-        try:
-            _h = hashlib.sha256(_slim_session_id.encode()).hexdigest()[:20]
-            _tok_path = os.path.join(tempfile.gettempdir(), f"_oidc_idtok_{_h}.json")
-            if os.path.exists(_tok_path) and (_time_module.time() - os.path.getmtime(_tok_path)) < 7 * 86400:
-                with open(_tok_path, "r") as _fh:
-                    _tok_data = _json.load(_fh)
-                if isinstance(_tok_data, dict) and _tok_data.get("id_token"):
-                    id_token_hint = _tok_data["id_token"]
-                    user_email = _tok_data.get("user_email", user_email) or user_email
-                    recovery_source = "temp_file_idtok"
-                    slog_warning(
-                        f"[LOGOUT] Step 1 — id_token recovered from temp file | "
-                        f"session_id={_slim_session_id[:8]} user={user_email!r}"
-                    )
-        except Exception as _e:
-            slog_warning(f"[LOGOUT] Step 1 — temp file id_token read failed: {_e}")
+        from core.auth_manager import load_id_token
+        id_token_hint = load_id_token(_slim_session_id)
+        if id_token_hint:
+            recovery_source = "id_token_file"
+            slog_warning(f"[LOGOUT] Step 1 — id_token recovered from its file | session_id={_slim_session_id[:8]}")
 
 if not id_token_hint:
     slog_warning("[LOGOUT] Step 1 — id_token NOT found in any source — local-only logout")
@@ -367,11 +356,13 @@ _oidc_configured = bool(IDP_BASE_URL and OIDC_CLIENT_ID)
 
 try:
     import streamlit.components.v1 as _components_v1
-    from core.auth_manager import build_cookie_clear_js_lines
+    from core.auth_manager import SIGNED_OUT_COOKIE_NAME, build_cookie_clear_js_lines
 
     _clear_js = (
         build_cookie_clear_js_lines(COOKIE_NAME)
         + build_cookie_clear_js_lines(LOGOUT_BRIDGE_COOKIE_NAME)
+        # survives the trip to the provider and back: the next sign-in asks for a password (login.py, prompt=login)
+        + f"document.cookie={_json.dumps(SIGNED_OUT_COOKIE_NAME + '=1; path=/; max-age=86400; SameSite=Lax')};"
     )
 
     if _oidc_configured and id_token_hint:
