@@ -247,7 +247,7 @@ def run(name: str) -> None:
 
 
 def admins_only() -> bool:
-    """True for an admin (BIP's signin.is_admin, as /api/v1/me answers); anyone else sees "Admins only." (Keys, Logs)."""
+    """True for the BIP admin (data.is_admin); anyone else sees "Admins only." (Logs)."""
     if data.is_admin((st.session_state.get("auth_data") or {}).get("user_email", "")):
         return True
     st.html('<p class="dk-empty">Admins only.</p>')

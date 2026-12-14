@@ -4,7 +4,7 @@
 // rail's pin) is read here, under the same keys. Its trigger "nav" is how every link opens a page in this session.
 const TOOLS = [["Screening", "/screening"], ["Calendar", "/calendar"], ["News", "/news"], ["Earnings calls", "/earnings-calls"],
   ["Company filings", "/company-filings"], ["Live transcript", "/live-transcript"]];
-const ADMIN = [["Keys", "/keys"], ["Logs", "/logs"], ["API guide", "/api-guide"]];
+const ADMIN = [["Logs", "/logs"]];
 const FILTER_KEYS = ["period", "range", "adj", "companies"];
 const LOGOUT = "M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10";
 const { esc, icon, ICONS, link } = bip;

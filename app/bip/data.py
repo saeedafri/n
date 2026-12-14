@@ -137,10 +137,11 @@ def bip_code(file: str, names: tuple[str, ...]) -> dict:
     return scope
 
 
-@st.cache_data(max_entries=64, ttl=60, show_spinner=False)
+ADMIN_EMAIL = "mohdsaeedafri@coresight.com"   # the only BIP admin (the Logs menu and page)
+
+
 def is_admin(email: str) -> bool:
-    signin = bip_code("api/signin.py", ("ADMINS", "ROLE_CACHE", "ROLE_LOCK", "is_admin"))
-    return bool(email) and signin["is_admin"](email)
+    return (email or "").strip().lower() == ADMIN_EMAIL
 
 
 def me(auth: dict) -> dict:

@@ -86,7 +86,7 @@ ROUTES = [
     ("/company-filings", "Company filings"), ("/live-transcript", "Live transcript"), ("/market-data", "Market data"),
     ("/forecasting", "Forecasting"), ("/market-size-forecasting", "Market size forecasting"),
     ("/access-management", "Access management"), ("/add-files", "Add files"), ("/retailers", "Retailers"),
-    ("/keys", ""), ("/logs", ""), ("/api-guide", ""), ("/home", ""),
+    ("/logs", ""), ("/home", ""),
 ]
 
 
