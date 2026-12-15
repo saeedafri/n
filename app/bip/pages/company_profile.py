@@ -53,12 +53,12 @@ if c:
     glance = [
         ("Ticker and exchange", t, f["exchange"]),
         ("Sector", c["title"]["sector"] or None, None),
-        ("Market cap", f["market_cap"], f["close_note"]),
-        ("Revenue, TTM", f["revenue_ttm"], f["latest_quarter"] and f"Through {f['latest_quarter']}"),
-        ("EPS, diluted, TTM", f["eps_ttm"], None),
+        ("Market cap", company.in_currency(f["market_cap"], c["currency"]), company.in_currency(f["close_note"], c["currency"])),
+        ("Revenue, TTM", company.in_currency(f["revenue_ttm"], c["currency"]), f["latest_quarter"] and f"Through {f['latest_quarter']}"),
+        ("EPS, diluted, TTM", company.in_currency(f["eps_ttm"], c["currency"]), None),
         ("P/E", f["pe"], f["as_of_short"] and f"At the {f['as_of_short']} close"),
         ("Shares outstanding", f["shares_out"], None),
-        ("52-week range", f["range52"], f["dividend_yield"] and f"Dividend yield {f['dividend_yield']}"),
+        ("52-week range", company.in_currency(f["range52"], c["currency"]), f["dividend_yield"] and f"Dividend yield {f['dividend_yield']}"),
         ("Fiscal year end", fiscal[0].upper() + fiscal[1:] if fiscal else f["fiscal_year_end"], last_year and f"Last fiscal year ended {last_year}"),
         ("Headquarters", None, None),
         ("Employees", None, None),
@@ -87,7 +87,7 @@ if c:
                 if people:
                     ui.data_table("Executive compensation", ["Executive", "Salary", "Stock awards", "Total", "Latest fiscal year"],
                                   [[ui.Html(f'{escape(e.get("name") or "")}<span class="dk-sr">, </span> <span class="as-vs">{escape(e.get("position") or "")}</span>'),
-                                    *[e.get(k) or BLANK for k in ("salary", "stock", "total", "year")]] for e in people], key="p-exec-t")
+                                    *[company.in_currency(e.get(k), c["currency"]) or BLANK for k in ("salary", "stock", "total")], e.get("year") or BLANK] for e in people], key="p-exec-t")
                 else:
                     st.html('<p class="a2-prose">—</p>')
     market = f" · market data at the {f['as_of']} close" if f["as_of"] else ""

@@ -373,7 +373,6 @@ def overview(shown: dict) -> None:
          + (" · change against the same quarter a year earlier" if period == "quarterly" else "")),
         ("Stores", f"Company filings, count at each fiscal year end; net = latest year-end count less the one before · {store_note}"),
         ("Companies compared", f"Company filings, {basis} · sales per store is latest fiscal year revenue over year-end stores · market value at the {close_date(as_of)} close"),
-        *([(sector, f"Coresight industries {', '.join(group['industries'])} · US-listed companies only")] if group.get("industries") else []),
     ])
 
 

@@ -63,6 +63,9 @@ def revenue_series(income, f: dict) -> list[dict]:
 c = company.frame()
 if c:
     ticker, period = c["ticker"], c["period"]
+    rate, sign = company.spot(c["currency"])          # the forecasts are in US dollars: shown in the Currency filter's currency
+    per_m = "$M" if sign == "$" else f"{sign}M"
+    mm = lambda cell: company.millions(None if (n := company.parse_number(cell)) is None else repr(n * rate))
     scenario = ui.segmented("Scenario", list(SCENARIOS), "scenario", "Base", show=False)
     forecast_view = company.view(ticker, "forecasting", period)
     f = forecast(forecast_view)
@@ -76,7 +79,7 @@ if c:
     revenue = company.find_row(stats, "Total Revenue")
     last = last_actual(stats)
     actual = stats["columns"][last] if last >= 0 else None
-    last_revenue = company.millions(at(revenue["cells"] if revenue else None, last))
+    last_revenue = mm(at(revenue["cells"] if revenue else None, last))
     stores = company.table(company.view(ticker, "ratings", period))
     store_row = next((s["rows"][0] for s in stores["sections"] if s["name"].startswith("Store Count") and s["rows"]), None)
     store_at = next((i for i, col in enumerate(stores["columns"]) if col["end"] == actual["end"]), -1) if actual else -1
@@ -87,9 +90,9 @@ if c:
     drivers = [
         ["Stores at year end", "—" if store_at < 0 else company.show(at(store_row["cells"] if store_row else None, store_at)), *dash],
         *[[label, "—", *dash] for label in NO_SOURCE[:4]],
-        {"class": "a2-me", "cells": [f"Revenue, $M, {SCENARIOS[scenario].lower()} scenario", last_revenue,
-                                     *[company.millions(at(scenario_row["cells"] if scenario_row else None, i)) for i in range(len(dash))]]},
-        [f"Revenue, $M, {blend}", last_revenue, *[company.millions(at(ensemble["cells"] if ensemble else None, i)) for i in range(len(dash))]],
+        {"class": "a2-me", "cells": [f"Revenue, {per_m}, {SCENARIOS[scenario].lower()} scenario", last_revenue,
+                                     *[mm(at(scenario_row["cells"] if scenario_row else None, i)) for i in range(len(dash))]]},
+        [f"Revenue, {per_m}, {blend}", last_revenue, *[mm(at(ensemble["cells"] if ensemble else None, i)) for i in range(len(dash))]],
         [NO_SOURCE[4], "—", *dash],
         {"class": "a2-me", "cells": [NO_SOURCE[5], "—", *dash]},
     ]
@@ -109,7 +112,8 @@ if c:
 
     def revenue_card(i: int) -> dict:
         card = cards[i] if i < len(cards) else None
-        return {"label": f"{name(card['column'])} revenue" if card else "Revenue", "value": company.billions(card["ensemble"]) if card else "—",
+        return {"label": f"{name(card['column'])} revenue" if card else "Revenue", "value": company.billions(repr(company.parse_number(card["ensemble"]) * rate)).replace("$", sign)
+                if card and company.parse_number(card["ensemble"]) is not None else "—",
                 "delta": company.delta_of(card["vs_actual"]) if card else None, "delta_label": vs_label(i), "note": None if card else "no forecast"}
 
     def eps_card(i: int) -> dict:
@@ -139,9 +143,10 @@ if c:
         query = {k: v for k, v in st.query_params.to_dict().items() if k != "scenario"}
         compare = []
         for card in cards[:2]:
-            diff = company.delta_of(company.difference(card["ensemble"], card["consensus"], 0)) if card["consensus"] else None
+            diff = company.delta_of(company.difference(repr(company.parse_number(card["ensemble"]) * rate) if company.parse_number(card["ensemble"]) is not None else None,
+                                                     repr(company.parse_number(card["consensus"]) * rate) if company.parse_number(card["consensus"]) is not None else None, 0)) if card["consensus"] else None
             pct = company.delta_of(card["vs_consensus"])
-            compare += [[f"{name(card['column'])}, Revenue, $M", company.millions(card["ensemble"]), company.millions(card["consensus"]),
+            compare += [[f"{name(card['column'])}, Revenue, {per_m}", mm(card["ensemble"]), mm(card["consensus"]),
                          ui.Html(ui.delta_html(*diff, " ")) if diff else "—", pct[0] if pct else "—"],
                         [f"{name(card['column'])}, EPS, diluted", "—", "—", "—", "—"]]
         with ui.card("Coresight against consensus", anchor="f-cmp",
@@ -152,12 +157,12 @@ if c:
                   '<span><i class="as-sw-line as-sw-line--dash"></i>Coresight forecast</span></span>')
         with ui.card("Revenue, actual and forecast", anchor="f-ch", action=legend, note="Axis does not start at zero"):
             if actuals:
-                ui.forecast_chart([s["label"] for s in actuals + ahead], [s["actual"] for s in actuals], [s["forecast"] for s in ahead],
-                                  key="revenue-forecast", fmt={"tiers": [{"at": 1e6, "prefix": "$", "suffix": "T", "digits": 2, "trim": True, "scale": 1e-6},
-                                                                         {"prefix": "$", "suffix": "B", "digits": 1, "trim": True, "scale": 0.001}]},
-                                  label=f"{c['name']} total revenue, billions of dollars. Actual: "
-                                        f"{', '.join(s['label'] + ' ' + company.billions(str(s['actual'])) for s in actuals)}. Coresight forecast: "
-                                        f"{', '.join(s['label'] + ' ' + company.billions(str(s['forecast'])) for s in ahead)}.")
+                ui.forecast_chart([s["label"] for s in actuals + ahead], [s["actual"] * rate for s in actuals], [s["forecast"] * rate for s in ahead],
+                                  key="revenue-forecast", fmt={"tiers": [{"at": 1e6, "prefix": sign, "suffix": "T", "digits": 2, "trim": True, "scale": 1e-6},
+                                                                         {"prefix": sign, "suffix": "B", "digits": 1, "trim": True, "scale": 0.001}]},
+                                  label=f"{c['name']} total revenue, billions of {'dollars' if sign == '$' else sign.strip()}. Actual: "
+                                        f"{', '.join(s['label'] + ' ' + company.billions(repr(s['actual'] * rate)).replace('$', sign) for s in actuals)}. Coresight forecast: "
+                                        f"{', '.join(s['label'] + ' ' + company.billions(repr(s['forecast'] * rate)).replace('$', sign) for s in ahead)}.")
             else:
                 st.html('<p class="dk-card__src dx-note">No revenue to chart</p>')
 
@@ -173,11 +178,11 @@ if c:
 
     last_actual_note = m[0] if f["columns"] and (m := re.search(r"Last actual: [^|]*", f["title"])) else ""
     ui.sources([
-        ("Drivers and forecast", f"Revenue by scenario and the {blend}, $ millions to the nearest million · stores at the last fiscal year end "
+        ("Drivers and forecast", f"Revenue by scenario and the {blend}, {sign.strip()} millions to the nearest million · stores at the last fiscal year end "
                                  "from the 10-K store count · other drivers not in the data"),
         ("Coresight against consensus", f"Consensus is the mean of analyst estimates for the same fiscal {'year' if period == 'annual' else 'quarter'} "
                                         "· difference worked out from the two figures shown"),
-        ("Revenue, actual and forecast", f"Billions of dollars · total revenue from the income statement, then the {blend}"),
+        ("Revenue, actual and forecast", f"Billions of {'dollars' if sign == '$' else sign.strip()} · total revenue from the income statement, then the {blend}"),
         ("Method", f"Coresight Research revenue models: {models or 'none in the data'}"),
     ], source=f"Source: Coresight Research revenue models{' · ' + last_actual_note if f['columns'] else ''} · consensus from Alpha Vantage "
               "· company filings for reported revenue", next_release="Updated after each earnings report")

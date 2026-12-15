@@ -61,13 +61,13 @@ window.bip ??= (() => {
       }
       return [...exact, ...starts, ...contains].slice(0, 50);
     },
-    /** "/macro/retail-sales?adj=nsa#x" (a route) → this app's URL "/macro-retail-sales?adj=nsa#x"; the app's own pages
+    /** "/macro/retail-sales?adj=nsa#x" (a route) → this app's URL "/macro_retail_sales?adj=nsa#x"; the app's own pages
      *  keep main.py's URLs: "/company-filings" → "/company_filings" (ui.py CLASSIC_URLS, set by the loader). */
     urls: {},
     link: url => {
       const [rest, hash = ""] = url.split("#"), [path, query = ""] = rest.split("?");
       const route = "/" + path.replace(/^\/+|\/+$/g, "");
-      const page = route === "/" ? "/" : "/" + (self.urls[route] ?? route.slice(1).replace(/\//g, "-"));
+      const page = route === "/" ? "/" : "/" + (self.urls[route] ?? route.slice(1).replace(/[\/-]/g, "_"));
       return `${self.base}${page}${query ? `?${query}` : ""}${hash ? `#${hash}` : ""}`;
     },
     /** Opens a page inside this session (the shell's trigger); without the shell yet, an ordinary load. */

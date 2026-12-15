@@ -50,13 +50,20 @@ def get_content_size(self):
 serve_static = routes.StaticFileHandler.get
 
 
+GONE = {"macro_market_size": "macro"}   # pages taken out: their old links open the nearest page
+
+
 async def get(self, path, include_body=True):
-    """A Next.js route two deep (/company/financials?t=TGT, opened directly or reloaded) → its one-segment page
-    (/company-financials?t=TGT): Streamlit looks for its server only at the path and its parent, so the page stayed blank."""
+    """Old-style addresses → this app's Streamlit-style one (underscores): a Next.js route two deep
+    (/company/financials?t=TGT, opened directly or reloaded; Streamlit looks for its server only at the path and its
+    parent, so the page stayed blank) or an earlier hyphenated one (/company-financials) → /company_financials."""
     parts = path.strip("/").split("/")
-    if len(parts) == 2 and not {"static", "media", "component", "app", "_stcore"} & set(parts) and "." not in parts[-1]:
-        query = self.request.query
-        return self.redirect("/" + "-".join(parts) + (f"?{query}" if query else ""))
+    if 1 <= len(parts) <= 2 and not {"static", "media", "component", "app", "_stcore"} & set(parts) and "." not in parts[-1]:
+        page = "_".join(parts).replace("-", "_")
+        page = GONE.get(page, page)
+        if page != "/".join(parts):
+            query = self.request.query
+            return self.redirect("/" + page + (f"?{query}" if query else ""))
     return await serve_static(self, path, include_body)
 
 

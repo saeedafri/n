@@ -57,11 +57,11 @@ if c:
     if c["loaded"]:
         with ui.grid():
             ui.metric_strip("Key stats", [
-                {"label": "Market cap", "value": company.in_currency(f["market_cap"], c["currency"]), "note": f["close_note"]},
+                {"label": "Market cap", "value": company.in_currency(f["market_cap"], c["currency"]), "note": company.in_currency(f["close_note"], c["currency"])},
                 {"label": "Revenue, TTM", "value": company.in_currency(f["revenue_ttm"], c["currency"]), "note": f["latest_quarter"] and f"Through {f['latest_quarter']}"},
                 {"label": "Operating margin, TTM", "value": None, "note": "Not in the data"},
-                {"label": "EPS, diluted, TTM", "value": f["eps_ttm"], "note": f["pe"] and f"P/E {f['pe']}"},
-                {"label": "52-week range", "value": f["range52"], "note": f["dividend_yield"] and f"dividend yield {f['dividend_yield']}"},
+                {"label": "EPS, diluted, TTM", "value": company.in_currency(f["eps_ttm"], c["currency"]), "note": f["pe"] and f"P/E {f['pe']}"},
+                {"label": "52-week range", "value": company.in_currency(f["range52"], c["currency"]), "note": f["dividend_yield"] and f"dividend yield {f['dividend_yield']}"},
             ], strip_id="f-key")
             statement_card(c, "f-is", "Income statement", income, INCOME_PICKS, {f"key_stats.{c['period']}": key_stats[0]}, open_=True)
             statement_card(c, "f-bs", "Balance sheet", company.shown_view(c, "balance_sheet"), BALANCE_PICKS)

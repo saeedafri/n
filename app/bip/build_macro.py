@@ -239,7 +239,7 @@ def keep_series(memo: dict, picked: dict, table: str, frequency: str) -> None:
 def warm_names() -> list[str]:
     """Every view the pages open, in the order a visitor most likely needs them (answers are not kept: this only fills the
     memo; the series pages' .nsa answers reuse the .sa reads)."""
-    names = ["calendar.key", "overview.sa", "overview.nsa", "market-size"]
+    names = ["calendar.key", "overview.sa", "overview.nsa"]
     for family in ("series/retail-sales", "series/inflation", "series/imports", "series/income", "bea", "source"):
         names += [n for n in with_memo(macro.family_names, family) if not n.endswith(".nsa") or n.startswith("series/retail-sales")]
     return names
@@ -338,7 +338,7 @@ SLOW = {"sector": (sector.SOURCES, read_sector), "fx": (("coreiq_av_forex_daily"
 def read_now(kind: str) -> dict:
     tables, read = SLOW[kind]
     times = store.update_times(tables)            # before reading: a load landing meanwhile is read next time
-    bulk = {"times": times, "at": time.time(), "day": today(), **read()}
+    bulk = {"times": times, "tables": list(tables), "at": time.time(), "day": today(), **read()}
     save(kind, bulk)
     return bulk
 
@@ -358,7 +358,8 @@ def refresh(kind: str) -> None:
     bulk = held(kind)
     tables = SLOW[kind][0]
     moved = not tables or store.update_times(tables) != bulk["times"]
-    if (kind == "sector" and bulk["day"] != today()) or (moved and time.time() - bulk["at"] >= SLOW_MIN_S):
+    older = bulk.get("tables") != list(tables)          # saved by code that read other tables: read again now
+    if older or (kind == "sector" and bulk["day"] != today()) or (moved and time.time() - bulk["at"] >= SLOW_MIN_S):
         HELD[kind] = read_now(kind)
 
 
@@ -383,7 +384,7 @@ def sector_view(name: str):
         return None
     period = found[2]
     group = [{"ticker": p["ticker"], "name": p["name"]} for p in sector.members(bulk["people"], entry["name"])]
-    rows = sorted((bulk["rows"][period][p["ticker"]] for p in group), key=lambda r: (r["market_value"] is None, -(r["market_value"] or 0), r["ticker"]))
+    rows = sorted((bulk["rows"][period][p.get("key", p["ticker"])] for p in sector.members(bulk["people"], entry["name"])), key=lambda r: (r["market_value"] is None, -(r["market_value"] or 0), r["ticker"]))
     return sector.view({"sector": entry["name"], "slug": entry["slug"], "period": period, "period_label": sector.PERIODS[period],
                         "n_companies": len(rows), "as_of": {**bulk["rows"]["as_of"], "built_at": bulk["built_at"]}, "members": group}, rows)
 

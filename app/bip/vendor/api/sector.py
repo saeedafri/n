@@ -1,12 +1,12 @@
-"""Sector screen data: one industry's US-listed companies side by side (the design's Sector page).
+"""Sector screen data: one Coresight industry's companies side by side (the design's Sector page).
 
-  GET /api/v1/sectors                          -> the industries, their slugs and US-listed company counts
+  GET /api/v1/sectors                          -> the industries, their slugs and company counts
   GET /api/v1/sector/<slug>.<annual|quarterly> -> cards + one row per company (every member: the browser does subsets)
   GET /api/v1/sector?s=<name>&period=&t=<TICKER,TICKER>  -> the same, for existing callers; t = a subset
 
 Prebuilt files (nginx serves them from $BIP_PUBLISH_DIR, this API only when one is missing): v1/sectors.json.gz and
 v1/sector/<slug>.<period>.json.gz. `python -m api.sector publish [--force]` writes them all from six indexed
-read-only queries over every US-listed company, on one connection opened for the run and closed after; it does
+read-only queries over every company with a Coresight industry, on one connection opened for the run and closed after; it does
 nothing when no source table moved since the last run (information_schema UPDATE_TIME, read live) and the day is
 the same. macro.keep_published() runs that in a child process every WATCH_S, so the API holds no rows and no connection.
 Source of every number: docs/pages/sector.md.
@@ -17,6 +17,7 @@ import gzip
 import json
 import os
 import re
+import bisect
 import statistics
 import sys
 import threading
@@ -35,11 +36,10 @@ LIST_FILE, OUT = PUB / "v1" / "sectors.json.gz", PUB / "v1" / "sector"
 STAMP = OUT / "stamp.json"
 WATCH_S = int(os.environ.get("BIP_SECTOR_WATCH_S", 300))
 SOURCES = ("coreiq_companies", "coreiq_av_company_overview", "coreiq_av_financials_income_statement",
-           "coreiq_filing_metrics_v5", "coreiq_av_time_series_daily", "coreiq_av_shares_outstanding")
-US_EXCHANGES = ("NYSE", "NYSE American", "NYSE MKT", "NYSE ARCA", "AMEX", "Nasdaq", "NasdaqGS", "NasdaqGM", "NasdaqCM",
-                "NASDAQ", "BATS")
-# The design's "Mass merchants" is not an industry in the data: Coresight splits it three ways.
-GROUPS = {"Mass merchants": ["Mass Merchandiser", "Discount Stores", "Wholesale Clubs"]}
+           "coreiq_filing_metrics_v5", "coreiq_av_time_series_daily", "coreiq_av_shares_outstanding",
+           "coreiq_yf_company_overview", "coreiq_yf_financials_income_statement", "coreiq_yf_time_series_daily",
+           "coreiq_yf_shares_outstanding", "coreiq_av_forex_daily")
+SUBUNITS = {"GBp": ("GBP", 100), "GBX": ("GBP", 100), "ZAc": ("ZAR", 100)}   # quotes in pence or cents
 PERIODS = {"annual": "latest fiscal year", "quarterly": "latest quarter"}
 MAX_PICKED = 200
 LOCK = threading.Lock()
@@ -56,28 +56,55 @@ def slug(name: str) -> str:
 
 
 def universe(conn) -> list[dict]:
-    """Every US-listed public SEC filer with an industry: {ticker, name, industry, exchange}."""
-    rows = fetch(conn, f"SELECT ticker, COALESCE(NULLIF(name_coresight, ''), name), primary_industry_coresight, exchange "
-                       f"FROM coreiq_companies WHERE source = 'SEC' AND listing_status = 'Public' "
-                       f"AND primary_industry_coresight <> '' AND exchange IN ({marks(US_EXCHANGES)}) "
-                       f"ORDER BY ticker", US_EXCHANGES)
-    return [{"ticker": t, "name": n, "industry": i, "exchange": e} for t, n, i, e in rows if t and i]
+    """Every company with a Coresight industry filled in, whatever its source, status or exchange:
+    {ticker, name, industry, exchange}. The sector is the industry exactly as written in primary_industry_coresight."""
+    rows = fetch(conn, "SELECT ticker, COALESCE(NULLIF(name_coresight, ''), name), TRIM(primary_industry_coresight), exchange, source "
+                       "FROM coreiq_companies WHERE TRIM(COALESCE(primary_industry_coresight, '')) <> '' "
+                       "ORDER BY ticker, exchange IS NULL, id")
+    out, seen = [], set()
+    for t, n, i, e, src in rows:
+        if t and i and (t, i, src) not in seen:      # a company entered twice (with and without its exchange) counts once
+            seen.add((t, i, src))
+            out.append({"ticker": t, "name": n, "industry": i, "exchange": e, "yf": src == "YFinance", "key": f"{t}|{i}|{src}"})
+    return out
 
 
 def sectors(people: list[dict]) -> list[dict]:
     count: dict = {}
     for r in people:
         count[r["industry"]] = count.get(r["industry"], 0) + 1
-    out = [{"name": k, "slug": slug(k), "companies": v, "group": False} for k, v in count.items()]
-    for name, parts in GROUPS.items():
-        out.append({"name": name, "slug": slug(name), "companies": sum(count.get(p, 0) for p in parts), "group": True,
-                    "industries": parts})
-    return sorted(out, key=lambda s: (-s["companies"], s["name"]))
+    return sorted(({"name": k, "slug": slug(k), "companies": v} for k, v in count.items()),
+                  key=lambda s: (-s["companies"], s["name"]))
 
 
 def members(people: list[dict], sector: str) -> list[dict]:
-    wanted = set(GROUPS.get(sector) or [sector])
-    return [r for r in people if r["industry"] in wanted]
+    return [r for r in people if r["industry"] == sector]
+
+
+def usd_rates(conn, since: date):
+    """rate(currency, day) -> US dollars per unit on or before that day, from coreiq_av_forex_daily (X/USD, or 1 over
+    USD/X); None for a currency the table does not carry, so its figures stay out of the sums."""
+    direct: dict = {}
+    inverse: dict = {}
+    for frm, to, d, close in fetch(conn, "SELECT from_currency, to_currency, day_date, close FROM coreiq_av_forex_daily "
+                                         "WHERE day_date >= %s AND close > 0 AND (to_currency = 'USD' OR from_currency = 'USD') "
+                                         "ORDER BY day_date", (since,)):
+        days, values = (direct.setdefault(frm, ([], [])) if to == "USD" else inverse.setdefault(to, ([], [])))
+        days.append(day(d))
+        values.append(float(close) if to == "USD" else 1 / float(close))
+    series = {**inverse, **direct}                     # a direct X/USD series wins over 1 / (USD/X)
+
+    def rate(currency, on: date | None):
+        if currency in (None, "", "None", "null", "USD"):
+            return 1.0
+        base, unit = SUBUNITS.get(currency, (currency, 1))
+        if base == "USD":
+            return 1 / unit
+        if base not in series or on is None:
+            return None
+        days, values = series[base]
+        return values[max(bisect.bisect_right(days, on) - 1, 0)] / unit
+    return rate
 
 
 def day(v) -> date | None:
@@ -104,11 +131,35 @@ def drop_odd_newest(items: list[tuple], at: int) -> list[tuple]:
     return items
 
 
-def statements(rows, report_type: str) -> list[tuple]:
-    """One company's (period end, revenue, operating income) newest first. Non-USD reporters get no figures: sums
-    across a sector must not mix currencies."""
-    out = [(day(r[2]), r[3], r[4]) for r in rows if r[1] == report_type and r[5] in (None, "", "None", "USD")]
+def in_usd(value, rate):
+    return float(value) * rate if value is not None and rate is not None else None
+
+
+def statements(rows, report_type: str, rate) -> list[tuple]:
+    """One company's (period end, revenue, operating income) newest first, in US dollars at each period end's rate.
+    A currency the rate table lacks gives no figures: sums across a sector must not mix currencies."""
+    out = []
+    for r in rows:
+        fx = rate(r[5], day(r[2])) if r[1] == report_type else None
+        if fx is not None:
+            out.append((day(r[2]), in_usd(r[3], fx), in_usd(r[4], fx)))
     return drop_odd_newest(sorted(out, key=lambda x: x[0], reverse=True), 1)
+
+
+def yf_statements(rows, currency, rate) -> dict:
+    """{"annual": [...], "quarterly": [...]} like statements(), from Yahoo's line items (the newest row per period wins)."""
+    periods: dict = {}
+    for _, freq, end, item, value in rows:            # rows come oldest id first
+        periods.setdefault(freq, {}).setdefault(day(end), {})[item] = value
+    out = {}
+    for freq in ("annual", "quarterly"):
+        items = []
+        for end, v in periods.get(freq, {}).items():
+            fx = rate(currency, end)
+            if fx is not None and v.get("Total Revenue") is not None:
+                items.append((end, in_usd(v["Total Revenue"], fx), in_usd(v.get("Operating Income"), fx)))
+        out[freq] = drop_odd_newest(sorted(items, key=lambda x: x[0], reverse=True), 1)
+    return out
 
 
 def year_ago(items: list[tuple], latest: date, low: int, high: int):
@@ -159,6 +210,19 @@ def company_rows(conn, people: list[dict]) -> dict:
 
     overview = {r[0]: r[1] for r in query("SELECT ticker, market_capitalization FROM coreiq_av_company_overview "
                                           "WHERE ticker IN ({inl})")}
+    rate = usd_rates(conn, today - timedelta(days=900))
+    # Yahoo (coreiq_yf_*) for companies the Alpha Vantage tables lack: non-SEC filers, mostly listed outside the US
+    yf_info = {t: (cap, cur, fin) for t, cap, cur, fin in query(
+        "SELECT o.ticker, JSON_UNQUOTE(JSON_EXTRACT(o.payload_json, '$.info.marketCap')), "
+        "JSON_UNQUOTE(JSON_EXTRACT(o.payload_json, '$.info.currency')), "
+        "JSON_UNQUOTE(JSON_EXTRACT(o.payload_json, '$.info.financialCurrency')) FROM coreiq_yf_company_overview o "
+        "JOIN (SELECT ticker, MAX(ingested_at) m FROM coreiq_yf_company_overview WHERE ticker IN ({inl}) GROUP BY ticker) x "
+        "ON x.ticker = o.ticker AND x.m = o.ingested_at")}
+    yf_income: dict = {}
+    for r in query("SELECT ticker, id, frequency, period_end, line_item, value FROM coreiq_yf_financials_income_statement "
+                   "WHERE ticker IN ({inl}) AND line_item IN ('Total Revenue', 'Operating Income') AND period_end >= %s ORDER BY id",
+                   today - timedelta(days=800)):
+        yf_income.setdefault(r[0], []).append(r[1:])
     income: dict = {}
     for r in query("SELECT ticker, report_type, fiscal_date_ending, total_revenue, operating_income, reported_currency "
                    "FROM coreiq_av_financials_income_statement WHERE ticker IN ({inl}) AND fiscal_date_ending >= %s",
@@ -178,18 +242,50 @@ def company_rows(conn, people: list[dict]) -> dict:
                          "WHERE ticker IN ({inl}) AND report_date >= %s", today - timedelta(days=640)):
         if v:
             shares.setdefault(t, []).append((day(d), float(v)))
+    for t, d, v in query("SELECT ticker, asof_date, shares_outstanding FROM coreiq_yf_shares_outstanding "
+                         "WHERE ticker IN ({inl}) AND asof_date >= %s", today - timedelta(days=640)):
+        if v:
+            shares.setdefault(("yf", t), []).append((day(d), float(v)))
     for t in shares:
         shares[t] = drop_odd_newest(sorted(shares[t], reverse=True), 1)
+    yf_now = newest_per_ticker(query("SELECT ticker, day_date, close FROM coreiq_yf_time_series_daily WHERE ticker IN ({inl}) "
+                                     "AND day_date >= %s AND close IS NOT NULL", today - timedelta(days=10)), 1, 2)
+    yf_then = newest_per_ticker(query("SELECT ticker, day_date, close FROM coreiq_yf_time_series_daily WHERE ticker IN ({inl}) "
+                                      "AND day_date BETWEEN %s AND %s AND close IS NOT NULL", today - timedelta(days=380),
+                                      today - timedelta(days=355)), 1, 2, then_day)
+
+    yf_tickers = {p["ticker"] for p in people if p["yf"]}   # a ticker two companies share (JD: JD.com, JD Sports)
+
+    def known(v):
+        return v not in (None, "", "None", "null")
 
     out: dict = {"annual": {}, "quarterly": {}, "as_of": {"market_value": iso(px_date), "market_value_prior": iso(then_day)}}
     for p in people:
-        t, cap, now, then, st = p["ticker"], overview.get(p["ticker"]), px_now.get(p["ticker"]), px_then.get(p["ticker"]), stores.get(p["ticker"])
-        sh_now = shares.get(t, [(None, None)])[0][1]
-        sh_then = next((v for d, v in shares.get(t, []) if d <= then_day), None)
+        t, st = p["ticker"], stores.get(p["ticker"])
+        av = not p["yf"]                               # Alpha Vantage tables hold SEC filers; Yahoo the rest
+        may_yf = p["yf"] or t not in yf_tickers
+        cap, now, then = (overview.get(t), px_now.get(t), px_then.get(t)) if av else (None, None, None)
+        sh_now = shares.get(t, [(None, None)])[0][1] if av else None
+        sh_then = next((v for d, v in shares.get(t, []) if d <= then_day), None) if av else None
         calc_now = now[1] * sh_now if now and sh_now else None
         calc_then = then[1] * sh_then if then and sh_then else None
         mv = float(cap) if cap else calc_now
-        annual, quarterly = statements(income.get(t, []), "annual"), statements(income.get(t, []), "quarterly")
+        info = yf_info.get(t)
+        if mv is None and may_yf and info and known(info[0]):   # Yahoo's market cap at today's rate
+            money = SUBUNITS.get(info[1], (info[1],))[0]        # quoted in pence, the market cap is in pounds
+            fx = rate(money, today)
+            now, then = yf_now.get(t), yf_then.get(t)
+            ys = shares.get(("yf", t), [])
+            y_now = now[1] * ys[0][1] if now and ys else None
+            y_then = then[1] * next((v for d, v in ys if d <= then_day), 0) if then and ys else None
+            fx_then = rate(money, then_day)
+            mv = in_usd(info[0], fx)
+            calc_now, calc_then = (y_now, y_then * fx_then / fx) if y_now and y_then and fx and fx_then else (None, None)
+        mine = income.get(t, []) if av else []
+        annual, quarterly = statements(mine, "annual", rate), statements(mine, "quarterly", rate)
+        if not annual and not quarterly and may_yf and t in yf_income:
+            yf = yf_statements(yf_income[t], info[2], rate) if info and known(info[2]) else {}   # currency unknown: no figures
+            annual, quarterly = yf.get("annual", []), yf.get("quarterly", [])
         per_store = None                               # latest fiscal year's revenue over the year-end store count
         if st and st["latest"] and st["as_of"] and annual and annual[0][1] and abs((st["as_of"] - annual[0][0]).days) <= 60:
             per_store = annual[0][1] / st["latest"]
@@ -199,7 +295,7 @@ def company_rows(conn, people: list[dict]) -> dict:
         for period, items in (("annual", annual), ("quarterly", quarterly)):
             cur = items[0] if items else (None, None, None)
             old = (year_ago(items, cur[0], 335, 395) if items else None) or (None, None, None)
-            out[period][t] = {**base, "revenue": cur[1], "revenue_prior": old[1], "revenue_growth": change(cur[1], old[1]),
+            out[period][p["key"]] = {**base, "revenue": cur[1], "revenue_prior": old[1], "revenue_growth": change(cur[1], old[1]),
                               "operating_income": cur[2], "operating_margin": ratio(cur[2], cur[1]),
                               "operating_margin_prior": ratio(old[2], old[1]),
                               "period_end": iso(cur[0]), "period_end_prior": iso(old[0]),
@@ -280,7 +376,7 @@ def publish(names: list[str] | None = None, force: bool = False) -> dict | None:
     for s in wanted:
         group = [{"ticker": p["ticker"], "name": p["name"]} for p in members(people, s["name"])]
         for period, label in PERIODS.items():
-            rows = sorted((data[period][p["ticker"]] for p in group),
+            rows = sorted((data[period][p["key"]] for p in members(people, s["name"])),
                           key=lambda r: (r["market_value"] is None, -(r["market_value"] or 0), r["ticker"]))
             doc = {"sector": s["name"], "slug": s["slug"], "period": period, "period_label": label,
                    "n_companies": len(rows), "as_of": {**data["as_of"], "built_at": built}, "members": group}

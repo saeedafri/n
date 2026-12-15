@@ -53,12 +53,12 @@ for old, route in LOCAL_PAGES.items():
         CLASSIC_URLS.setdefault(route, old.strip("/"))   # first wins: /calendar, not /earnings_calendar
 MACRO_PAGES = [("Overview", "/macro"), ("Retail sales", "/macro/retail-sales"), ("Retail inflation", "/macro/inflation"),
                ("Goods imports", "/macro/imports"), ("Personal income", "/macro/income"), ("BEA tables", "/macro/bea"),
-               ("Source data", "/macro/source"), ("Market size forecasting", "/macro/market-size")]
+               ("Source data", "/macro/source")]
 COMPANY_PAGES = [("Profile", "profile", ""), ("Financials", "financials", ""), ("Key stats", "financials", "f-key"),
                  ("Income statement", "financials", "f-is"), ("Balance sheet", "financials", "f-bs"), ("Cash flow", "financials", "f-cf"),
                  ("Ratios", "financials", "f-ra"), ("Estimates", "estimates", ""), ("Forecasting", "forecasting", ""),
                  ("Segments", "segments", ""), ("Additional data", "additional", ""), ("Earnings calls", "calls", ""), ("News", "news", "")]
-NO_FILTERS = ("/macro/source", "/macro/market-size")
+NO_FILTERS = ("/macro/source",)
 PAGE_FILTERS = ("/sector",)   # pages that add a header_filter: their header is drawn once, by header_filter
 FILTER_KEYS = ("period", "range", "cur", "adj", "companies")
 FILTERS = {
@@ -83,7 +83,7 @@ ROUTES = [
     ("/", ""),
     ("/macro", "Macro overview"), ("/macro/retail-sales", "Retail sales"), ("/macro/inflation", "Retail inflation"),
     ("/macro/imports", "Goods imports"), ("/macro/income", "Personal income"), ("/macro/bea", "BEA tables"),
-    ("/macro/source", "Source data"), ("/macro/market-size", "Market size forecasting"),
+    ("/macro/source", "Source data"),
     ("/sector", "Sector overview"),
     ("/company/profile", "Profile"), ("/company/financials", "Financials"), ("/company/estimates", "Estimates"),
     ("/company/forecasting", "Forecasting"), ("/company/segments", "Segments"), ("/company/additional", "Additional data"),
@@ -99,8 +99,8 @@ ROUTES = [
 # ── routes and links ─────────────────────────────────────────────────────────────────────────────────────────────────
 def url_path(route: str) -> str:
     """A route as this app's one-segment url path: the app's own pages keep main.py's ("/company-filings" →
-    "company_filings"); BIP's own pages: "/macro/retail-sales" → "macro-retail-sales", "/" → ""."""
-    return CLASSIC_URLS.get(route) or route.strip("/").replace("/", "-")
+    "company_filings"); BIP's own pages: "/macro/retail-sales" → "macro_retail_sales", "/" → "" (underscores, Streamlit style)."""
+    return CLASSIC_URLS.get(route) or route.strip("/").replace("/", "_").replace("-", "_")
 
 
 ROUTE_OF = {url_path(r): r for r, _ in ROUTES}
@@ -119,7 +119,7 @@ def base_path() -> str:
 
 def href(route: str, **params) -> str:
     """A link to a page by its Next.js route, with query params (None and "" left out):
-    `href("/company/financials", t="TGT")` → "/company-financials?t=TGT"."""
+    `href("/company/financials", t="TGT")` → "/company_financials?t=TGT"."""
     path, _, frag = route.partition("#")
     query = urlencode({k: v for k, v in params.items() if v not in (None, "")})
     return f"{base_path()}/{url_path(path)}{'?' + query if query else ''}{'#' + frag if frag else ''}"
@@ -298,7 +298,7 @@ def header_html(route: str, e: dict, extra: str = "") -> str:
                      f'{icon("external")}<span class="dk-sr"> (opens in a new tab)</span></a></div>')
     else:
         size = f" · {data.company_count(e['size'])}" if e["size"] else ""
-        meta = f"Sector{size} · US-listed" if level == "sector" else "Macro · US retail economy"
+        meta = f"Sector{size}" if level == "sector" else "Macro · US retail economy"
         note = f"Filters apply on every {'Sector' if level == 'sector' else 'Macro'} page"
     save = ""
     if e["known"]:
@@ -326,7 +326,7 @@ def lookup(kind: str, company_page: str = "financials") -> None:
     """The search box of the Company and Sector pages with nothing chosen: `kind` "company" or "sector"."""
     LOOKUP(key="bip_lookup", data={
         "kinds": [kind], "companyPage": company_page, "sectors": [{"name": s["name"], "companies": s["companies"]} for s in data.sectors()],
-        "label": f"Look up a {kind}", "placeholder": "Target, TGT, Starbucks…" if kind == "company" else "Mass merchants, Coffee & Beverage…"})
+        "label": f"Look up a {kind}", "placeholder": "Target, TGT, Starbucks…" if kind == "company" else "Food Retail, Coffee & Beverage…"})
 
 
 def shell(current, pages, auth: dict) -> None:

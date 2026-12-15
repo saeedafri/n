@@ -228,14 +228,23 @@ def profile_facts(view) -> dict:
     return {"facts": facts, "quote": quote, "description": description, "executives": executives}
 
 
+def spot(to: str | None):
+    """(rate, sign): US dollars into the Currency filter's currency at today's spot rate, and how an amount is written
+    ("$" or "HKD "). Without a rate the page stays in dollars."""
+    rate = ((data.load("v1/fx/USD") or {}).get("spot") or {}).get(to) if to and to != "USD" else None
+    return (rate, f"{to} ") if rate else (1.0, "$")
+
+
 def in_currency(text, to: str):
-    """A dollar total from the market quote ("$117.62B") in the Currency filter's currency at today's spot rate
-    ("EUR 109.05B"); per-share figures are left in dollars, as the statements leave them."""
-    m = re.match(r"^\$([\d,.]+)([TBM]?)$", text or "")
-    rate = ((data.load("v1/fx/USD") or {}).get("spot") or {}).get(to)
-    if to == "USD" or not m or not rate:
+    """Every dollar amount in a figure's text ("$117.62B", "Dec 9 close, $171.77", "$91–$181", "−$1.23") in the
+    Currency filter's currency at today's spot rate ("HKD 913.31B"); per-share figures included."""
+    rate, sign = spot(to)
+    if not text or sign == "$":
         return text
-    return f"{to} {fmt(float(m[1].replace(',', '')) * rate)}{m[2]}"
+    def one(m):
+        digits = len(m[1].split(".")[1]) if "." in m[1] else 0
+        return f"{sign}{fmt(float(m[1].replace(',', '')) * rate, digits)}{m[2]}"
+    return re.sub(r"\$([\d,]+(?:\.\d+)?)([TBM]?)", one, text)
 
 
 def figures(profile) -> dict:
@@ -431,12 +440,12 @@ def key_stat_rows(base: dict, c: dict):
     if any(r is None for r in rates):
         return None
     order = list(range(len(cols)))[::-1 if c["sort_order_select_shared"] == "Latest" else 1]
-    out = [[f"For Fiscal Period Ending {units[1]} of {to}, except per share items."] + [head_cell(cols[i]["label"], cols[i]["kind"]) for i in order]]
+    out = [[f"For Fiscal Period Ending {units[1]} of {to}; per share items in {to}."] + [head_cell(cols[i]["label"], cols[i]["kind"]) for i in order]]
     for k, r in enumerate(base["rows"]):
         cells = []
         for i in order:
             v = rows[k][i]
-            cells.append("-" if v is None else f"{v:.2f}%" if r["pct"] else f"{v:.2f}" if r["label"] == "Diluted EPS Excl. Extra Items"
+            cells.append("-" if v is None else f"{v:.2f}%" if r["pct"] else f"{v * rates[i]:.2f}" if r["label"] == "Diluted EPS Excl. Extra Items"
                          else f"{v * rates[i] * units[0]:,.2f}")
         out.append([data.html_text(r["label"])] + cells)
     return out
