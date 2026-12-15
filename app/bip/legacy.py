@@ -2,13 +2,15 @@
 (BIP-NextJs web/src/components/PageView.tsx, publisher/pages/generic.py): the page itself runs, every feature kept,
 under the shell's one page title. Its own header, footer and layout CSS are left out; its own CSS and inline styles
 are recoloured onto the design tokens (PageView's tokenFor), so a light-only page reads in both themes; its h1 becomes
-an h2 under the shell's h1. The database stays read-only: a page's save is refused with a note (BIP_WRITES=0 there).
+an h2 under the shell's h1. Saves work as in the classic app, except on a local test server (APP_ENV=LOCAL, which
+points at the shared STG database) or with BIP_WRITES=0: there a page's save is refused with a note.
 
 `run("forecasting")` runs app/pages/forecasting.py.
 """
 from __future__ import annotations
 
 import colorsys
+import os
 import re
 import sys
 from functools import lru_cache
@@ -21,7 +23,9 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 from bip import data
 
 APP = Path(__file__).resolve().parents[1]
-WRITES_OFF = ("Saving is turned off on this BIP test server: nothing was changed. "
+# Saves are refused only on a local test server or when turned off; on MIP STG / production they work as in main.py.
+READ_ONLY = os.environ.get("BIP_WRITES") == "0" or (os.environ.get("APP_ENV", "").upper() == "LOCAL" and os.environ.get("BIP_WRITES") != "1")
+WRITES_OFF = ("Saving is turned off on this test server: nothing was changed. "
               "Use the classic app to save, or ask an admin to turn writes on.")
 WRITE_SQL = re.compile(r"^\s*(insert|update|delete|replace|create|drop|alter|truncate|rename|grant|revoke)\b", re.I)
 HUES = [(15, "red"), (40, "orange"), (65, "yellow"), (150, "green"), (185, "teal"), (200, "cyan"), (245, "blue"),
@@ -84,7 +88,10 @@ def quiet_chrome() -> None:
 
 def refuse_writes() -> None:
     """Every statement goes through PyMySQL's Cursor.execute (SQLAlchemy and raw connections alike): writes stop there,
-    as in BIP's engine (publisher/engine.py read_only_database). "CREATE TABLE IF NOT EXISTS" is skipped: the tables exist."""
+    as in BIP's engine (publisher/engine.py read_only_database). "CREATE TABLE IF NOT EXISTS" is skipped: the tables exist.
+    Only when READ_ONLY."""
+    if not READ_ONLY:
+        return
     import pymysql   # parent first: "import pymysql.cursors" alone holds the child's import lock while it waits for a
     import pymysql.cursors as cursors   # background thread's "import pymysql" (SQLAlchemy), which needs it: _DeadlockError
     if getattr(cursors.Cursor.execute, "bip_read_only", False):
@@ -112,7 +119,9 @@ refuse_writes()
 
 
 def refuse_storage_writes() -> None:
-    """Add files writes to Azure storage (Blob and Data Lake): refused too, so no click here changes a file."""
+    """Add files writes to Azure storage (Blob and Data Lake): refused too when READ_ONLY, so no click changes a file."""
+    if not READ_ONLY:
+        return
     def refuse(*args, **kwargs):
         raise PermissionError(WRITES_OFF)
     try:

@@ -1,0 +1,14 @@
+{
+ "ticker": "V",
+ "fiscal_year": 2026,
+ "value": 400,
+ "confidence": "medium",
+ "basis": "L2_prose",
+ "evidence": "es the network infrastructure that enables connections to more than 18 billion cards, bank accounts and digital wallets with more than 400 million seller locations across more than 200 countries and territories. Our service",
+ "fye_date": "2026-09-30",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "V/2026/10-K/filing.html::2026",
+ "extractor_version": 5
+}

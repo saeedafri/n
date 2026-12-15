@@ -1,0 +1,14 @@
+{
+ "ticker": "WGO",
+ "fiscal_year": 2016,
+ "value": 456,
+ "confidence": "medium",
+ "basis": "L3_llm",
+ "evidence": "As of August 27, 2016, our RV dealer network in the US and Canada included 295 motorized and 161 towable physical dealer locations",
+ "fye_date": "2016-08-27",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "WGO/2016/10-K/filing.html::2016",
+ "extractor_version": 5
+}

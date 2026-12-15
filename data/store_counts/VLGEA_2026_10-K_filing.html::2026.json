@@ -1,0 +1,14 @@
+{
+ "ticker": "VLGEA",
+ "fiscal_year": 2026,
+ "value": 34,
+ "confidence": "medium",
+ "basis": "L1_xbrl",
+ "evidence": "XBRL us-gaap:NumberOfStores (2 facts)",
+ "fye_date": "2026-07-25",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "VLGEA/2026/10-K/filing.html::2026",
+ "extractor_version": 5
+}

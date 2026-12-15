@@ -1,0 +1,14 @@
+{
+ "ticker": "VITL",
+ "fiscal_year": 2021,
+ "value": 20900,
+ "confidence": "medium",
+ "basis": "L3_llm",
+ "evidence": "As of December 2021, there were more than 20,900 stores selling our products.",
+ "fye_date": "2021-12-26",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "VITL/2022/10-K/filing.html::2021",
+ "extractor_version": 5
+}

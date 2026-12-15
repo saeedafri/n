@@ -1,0 +1,14 @@
+{
+ "ticker": "VITL",
+ "fiscal_year": 2025,
+ "value": 24000,
+ "confidence": "medium",
+ "basis": "L3_llm",
+ "evidence": "As of December 2025, there were more than 24,000 stores selling our products.",
+ "fye_date": "2025-12-28",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "VITL/2026/10-K/filing.html::2025",
+ "extractor_version": 5
+}
