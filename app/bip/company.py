@@ -243,8 +243,11 @@ def in_currency(text, to: str):
         return text
     def one(m):
         digits = len(m[1].split(".")[1]) if "." in m[1] else 0
-        return f"{sign}{fmt(float(m[1].replace(',', '')) * rate, digits)}{m[2]}"
-    return re.sub(r"\$([\d,]+(?:\.\d+)?)([TBM]?)", one, text)
+        value, unit = float(m[1].replace(',', '')) * rate, m[2]
+        while unit in ("M", "B") and value >= 1000:      # KRW 109,931B → KRW 109.93T: short enough for a card
+            value, unit = value / 1000, {"M": "B", "B": "T"}[unit]
+        return f"{sign}{fmt(value, digits)}{unit}"
+    return re.sub(r"\$([\d,]+(?:\.\d+)?)([TBM]?)", one, text).replace(f"–{sign}", "–")   # a range names it once
 
 
 def figures(profile) -> dict:

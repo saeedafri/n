@@ -196,3 +196,11 @@ section[data-testid="stMain"]:focus { outline: none; }
    ring); design.css's ring for every input (.dk-root :where(input, …):focus-visible) drew a second, grey box around the
    small inner field, the caret's box. Off inside Streamlit's widgets only; links, buttons and the design's own fields keep it. */
 .dk-root .stApp [data-baseweb] :is(input, textarea):focus-visible { outline: none; }
+
+/* Metric cards: a long figure (a currency code, a range, a large total) steps down a size instead of running past its
+   card (design.css keeps every figure on one line at one size); the longest may wrap as a last resort. */
+.a2-kpi .a2-kpi__n[data-fit="m"] b { font-size: var(--cs-type-size-5); }
+.a2-kpi .a2-kpi__n[data-fit="l"] b { font-size: var(--cs-type-size-4); }
+.a2-kpi .a2-kpi__n[data-fit="l"] { white-space: normal; }
+.a2-kpi .a2-kpi__n[data-fit] b { min-width: 0; overflow-wrap: anywhere; }
+@container a2kpi (max-width: 999.98px) { .a2-kpi .a2-kpi__n[data-fit] b { font-size: var(--cs-type-size-4); } }

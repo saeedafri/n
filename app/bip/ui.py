@@ -444,8 +444,10 @@ def metric_strip(label: str, metrics: list[dict], strip_id: str = "", fig: str =
             tail = f'<p class="pv-q">{delta_html(*m["delta"])}<span class="pv-q__l">{escape(m.get("delta_label", "vs a year ago"))}</span></p>'
         elif m.get("note") is not None:
             tail = f'<p class="a2-kpi__d pv-d">{cell_html(m["note"])}</p>'
+        size = len(str(m.get("value") or ""))
+        fit = ' data-fit="l"' if size > 15 else ' data-fit="m"' if size > 11 else ""   # long figures step down to fit the card
         cells += (f'<div class="a2-kpi__c"><p class="a2-kpi__k">{cell_html(m["label"])}</p>'
-                  f'<p class="a2-kpi__n"><b>{cell_html(m.get("value"))}</b></p>{tail}</div>')
+                  f'<p class="a2-kpi__n"{fit}><b>{cell_html(m.get("value"))}</b></p>{tail}</div>')
     st.html(f'<section class="a2-kpi pv-kpi"{f" id={escape(strip_id)}" if strip_id else ""}{f" data-fig={escape(fig)}" if fig else ""} aria-label="{escape(label)}"><div class="a2-kpi__g">{cells}</div></section>')
 
 
