@@ -1,0 +1,14 @@
+{
+ "ticker": "TRU",
+ "fiscal_year": 2021,
+ "value": 17555,
+ "confidence": "medium",
+ "basis": "L2_table",
+ "evidence": "| Total | | 17,555 | | | | | — | | |",
+ "fye_date": "2021-12-31",
+ "by_country": {},
+ "by_continent": {},
+ "needs_review": false,
+ "accession": "TRU/2022/10-K/filing.html::2021",
+ "extractor_version": 5
+}

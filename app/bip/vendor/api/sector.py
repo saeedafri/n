@@ -58,14 +58,22 @@ def slug(name: str) -> str:
 def universe(conn) -> list[dict]:
     """Every company with a Coresight industry filled in, whatever its source, status or exchange:
     {ticker, name, industry, exchange}. The sector is the industry exactly as written in primary_industry_coresight."""
-    rows = fetch(conn, "SELECT ticker, COALESCE(NULLIF(name_coresight, ''), name), TRIM(primary_industry_coresight), exchange, source "
+    try:                                              # MIP's own rule for a Yahoo company's ticker (PPE on the ASX → PPE.AX)
+        from utils.constants import yahoo_symbol
+    except ImportError:
+        yahoo_symbol = lambda t, acronym: t
+    rows = fetch(conn, "SELECT ticker, COALESCE(NULLIF(name_coresight, ''), name), TRIM(primary_industry_coresight), exchange, source, "
+                       "exchange_acronym "
                        "FROM coreiq_companies WHERE TRIM(COALESCE(primary_industry_coresight, '')) <> '' "
                        "ORDER BY ticker, exchange IS NULL, id")
     out, seen = [], set()
-    for t, n, i, e, src in rows:
+    for t, n, i, e, src, acronym in rows:
         if t and i and (t, i, src) not in seen:      # a company entered twice (with and without its exchange) counts once
             seen.add((t, i, src))
-            out.append({"ticker": t, "name": n, "industry": i, "exchange": e, "yf": src == "YFinance", "key": f"{t}|{i}|{src}"})
+            yf = src == "YFinance"
+            # "ticker": the one MIP's company list and Company pages know; "base": the one the data tables hold
+            out.append({"ticker": yahoo_symbol(t, acronym), "base": t, "name": n, "industry": i, "exchange": e,
+                        "yf": yf, "key": f"{t}|{i}|{src}"})
     return out
 
 
@@ -200,7 +208,7 @@ def iso(d) -> str | None:
 
 def company_rows(conn, people: list[dict]) -> dict:
     """{"annual": {ticker: row}, "quarterly": {ticker: row}, "as_of": {...}} for these companies, from six queries."""
-    tickers = tuple(p["ticker"] for p in people)
+    tickers = tuple({p.get("base", p["ticker"]) for p in people})
     if not tickers:
         return {"annual": {}, "quarterly": {}, "as_of": {"market_value": None, "market_value_prior": None}}
     today, inl = datetime.now(timezone.utc).date(), marks(tickers)
@@ -254,14 +262,14 @@ def company_rows(conn, people: list[dict]) -> dict:
                                       "AND day_date BETWEEN %s AND %s AND close IS NOT NULL", today - timedelta(days=380),
                                       today - timedelta(days=355)), 1, 2, then_day)
 
-    yf_tickers = {p["ticker"] for p in people if p["yf"]}   # a ticker two companies share (JD: JD.com, JD Sports)
+    yf_tickers = {p["base"] for p in people if p["yf"]}   # a ticker two companies share (JD: JD.com, JD Sports)
 
     def known(v):
         return v not in (None, "", "None", "null")
 
     out: dict = {"annual": {}, "quarterly": {}, "as_of": {"market_value": iso(px_date), "market_value_prior": iso(then_day)}}
     for p in people:
-        t, st = p["ticker"], stores.get(p["ticker"])
+        t, st = p["base"], stores.get(p["base"])
         av = not p["yf"]                               # Alpha Vantage tables hold SEC filers; Yahoo the rest
         may_yf = p["yf"] or t not in yf_tickers
         cap, now, then = (overview.get(t), px_now.get(t), px_then.get(t)) if av else (None, None, None)
@@ -289,7 +297,7 @@ def company_rows(conn, people: list[dict]) -> dict:
         per_store = None                               # latest fiscal year's revenue over the year-end store count
         if st and st["latest"] and st["as_of"] and annual and annual[0][1] and abs((st["as_of"] - annual[0][0]).days) <= 60:
             per_store = annual[0][1] / st["latest"]
-        base = {"ticker": t, "name": p["name"], "exchange": p["exchange"], "industry": p["industry"],
+        base = {"ticker": p["ticker"], "name": p["name"], "exchange": p["exchange"], "industry": p["industry"],
                 "market_value": mv, "market_value_prior": mv * calc_then / calc_now if mv and calc_now and calc_then else None,
                 "market_value_as_of": iso(now and now[0])}
         for period, items in (("annual", annual), ("quarterly", quarterly)):

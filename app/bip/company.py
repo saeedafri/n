@@ -270,7 +270,7 @@ def figures(profile) -> dict:
         "latest_quarter": day(facts.get("Latest Quarter")),
         "eps_ttm": None if eps is None else f"{'−' if eps < 0 else ''}${fmt(abs(eps))}",
         "pe": facts.get("P/E Ratio"),
-        "range52": f"${fmt(low, 0)}–${fmt(high, 0)}" if high is not None and low is not None else None,
+        "range52": f"${fmt(low, 0 if low >= 10 else 2)}–${fmt(high, 0 if low >= 10 else 2)}" if high is not None and low is not None else None,
         "dividend_yield": None if dividend is None else f"{fmt(dividend * 100)}%",
         "shares_out": f"{quote['Shares Out. (mm)']}M" if quote.get("Shares Out. (mm)") else None,
         "exchange": (re.search(r"\(([^)]+)\)$", exchange) or [None, exchange])[1] if exchange else None,

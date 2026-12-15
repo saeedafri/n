@@ -45,6 +45,7 @@ from api import db, macro, sector  # noqa: E402
 
 HELD: dict = {}                       # kind -> its bulk read
 LOCKS = {kind: threading.Lock() for kind in ("macro", "sector", "fx", "earnings")}
+SLOW_FORMAT = 2     # raise when a slow read's rows change shape: a saved copy in the old shape is read again at once
 SLOW_MIN_S = 3600   # ponytail: sector/fx/earnings re-read at most hourly after their tables move (a load moves them hundreds of times)
 ANSWER_KEYS = {"overview"}            # memo entries that hold the time of the call (release cards): never kept
 FORMAT = 1                            # of the disk copies: a change of their shape here bumps it (older copies are ignored)
@@ -338,7 +339,7 @@ SLOW = {"sector": (sector.SOURCES, read_sector), "fx": (("coreiq_av_forex_daily"
 def read_now(kind: str) -> dict:
     tables, read = SLOW[kind]
     times = store.update_times(tables)            # before reading: a load landing meanwhile is read next time
-    bulk = {"times": times, "tables": list(tables), "at": time.time(), "day": today(), **read()}
+    bulk = {"times": times, "tables": list(tables), "format": SLOW_FORMAT, "at": time.time(), "day": today(), **read()}
     save(kind, bulk)
     return bulk
 
@@ -358,7 +359,7 @@ def refresh(kind: str) -> None:
     bulk = held(kind)
     tables = SLOW[kind][0]
     moved = not tables or store.update_times(tables) != bulk["times"]
-    older = bulk.get("tables") != list(tables)          # saved by code that read other tables: read again now
+    older = bulk.get("tables") != list(tables) or bulk.get("format") != SLOW_FORMAT   # saved by older code: read again now
     if older or (kind == "sector" and bulk["day"] != today()) or (moved and time.time() - bulk["at"] >= SLOW_MIN_S):
         HELD[kind] = read_now(kind)
 

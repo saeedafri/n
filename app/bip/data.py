@@ -27,8 +27,10 @@ if not BIP_REPO.exists():
     BIP_REPO = Path(__file__).parent / "vendor"     # the few BIP files this app reads (admin, watch lists, tables_of)
 PUB = Path(os.environ.get("BIP_PUBLISH_DIR") or Path.home() / "All-Code-Base" / "BIP-NextJs" / ".local" / "pub")
 FILES = os.environ.get("BIP_DATA", "") == "files"
-if str(BIP_REPO) not in sys.path:
-    sys.path.append(str(BIP_REPO))
+# the BIP code bundled in vendor/ first: a local BIP-NextJs checkout must never stand in for it (its api/ is another version)
+for _path in (Path(__file__).parent / "vendor", BIP_REPO):
+    if str(_path) not in sys.path:
+        sys.path.append(str(_path))
 # BIP's api/db.py reads DB_*; this app's .env names them STG_DB_* (the mapping BIP's deploy/dev_env.sh makes)
 for _name in ("HOST", "PORT", "NAME", "USER", "PASSWORD"):
     if os.environ.get(f"STG_DB_{_name}"):
