@@ -201,6 +201,6 @@ section[data-testid="stMain"]:focus { outline: none; }
    card (design.css keeps every figure on one line at one size); the longest may wrap as a last resort. */
 .a2-kpi .a2-kpi__n[data-fit="m"] b { font-size: var(--cs-type-size-5); }
 .a2-kpi .a2-kpi__n[data-fit="l"] b { font-size: var(--cs-type-size-4); }
-.a2-kpi .a2-kpi__n[data-fit="l"] { white-space: normal; }
+.a2-kpi .a2-kpi__n[data-fit="l"], .a2-kpi .a2-kpi__n[data-fit="l"] b { white-space: normal; }
 .a2-kpi .a2-kpi__n[data-fit] b { min-width: 0; overflow-wrap: anywhere; }
 @container a2kpi (max-width: 999.98px) { .a2-kpi .a2-kpi__n[data-fit] b { font-size: var(--cs-type-size-4); } }
